@@ -3,73 +3,22 @@ process.env.DB_PATH = './test.db';
 const Database = require('better-sqlite3');
 const nlp = require('compromise');
 
-function safeJsonParse(text, fallback = null) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return fallback;
-  }
-}
 
-function normalizeText(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
+// -------------------------- //
+// -------- Constants ------- //
+// -------------------------- //
+
+// A set of common particles to avoid in tokenization. They did not provide valuable information for narrative testing.
 const STOP_WORDS_2 = new Set([
   'in', 'of', 'is', 'at', 'to', 'be', 'we', 'my', 'by', 'if',
   'do', 'go', 'it', 'or', 'as', 'an', 'so', 'no', 'up', 'on',
   'he', 'me', 'us', 'am', 'wo', 'ye', 'th', 'he', 'hi', 'ha',
 ]);
 
-function tokenize(text) {
-  return normalizeText(text)
-    .split(' ')
-    .filter((token) => token.length >= 2 && !STOP_WORDS_2.has(token));
-}
 
-function jaccardOverlap(aTokens, bTokens) {
-  const a = new Set(aTokens);
-  const b = new Set(bTokens);
-  if (!a.size || !b.size) return 0;
 
-  let intersection = 0;
-  for (const token of a) {
-    if (b.has(token)) intersection += 1;
-  }
-
-  const union = new Set([...a, ...b]).size || 1;
-  return intersection / union;
-}
-
-function softTokenOverlap(aTokens, bTokens) {
-  const a = new Set(aTokens);
-  const b = new Set(bTokens);
-  if (!a.size || !b.size) return 0;
-
-  let intersection = 0;
-  for (const tokenA of a) {
-    const synonymGroupA = TOKEN_SYNONYM_GROUPS.get(tokenA);
-    for (const tokenB of b) {
-      if (
-        tokenA === tokenB ||
-        (tokenA.length >= 3 && tokenB.length >= 3 &&
-          (tokenA.startsWith(tokenB) || tokenB.startsWith(tokenA))) ||
-        (synonymGroupA && synonymGroupA.has(tokenB))
-      ) {
-        intersection++;
-        break;
-      }
-    }
-  }
-
-  const union = new Set([...a, ...b]).size || 1;
-  return intersection / union;
-}
-
+// Synonym groups for arc kinds, used to expand token sets for better match in narrative tests. Imporove narrative results for reflected arc events.
 const ARC_KIND_SYNONYMS = {
   rebellion: ['revolt', 'uprising', 'rebel', 'mutiny', 'insurgent', 'sedition', 'traitor', 'defiance',
     'rioter', 'rioters', 'mob', 'protest', 'dissent', 'agitator', 'militia', 'faction', 'insurrection',
@@ -105,6 +54,9 @@ const ARC_KIND_SYNONYMS = {
     'tribute', 'levy', 'toll', 'shipment', 'barter', 'warehouse', 'embargo', 'customs'],
 };
 
+
+
+// Synonym groups for escalation detection and tension increase narrative validationin.
 const ARC_ESCALATION_WORDS = [
   'mob', 'riot', 'rioters', 'uprising', 'revolt', 'fire', 'fires', 'burn', 'burning',
   'smash', 'sack', 'siege', 'assault', 'attack', 'blood', 'panic', 'chaos', 'collapse',
@@ -117,6 +69,9 @@ const ARC_ESCALATION_WORDS = [
   'stormed', 'ravage', 'ravaged', 'worsening', 'spiral', 'spiraling', 'destabilize', 'destabilized',
 ];
 
+
+
+// Synonym groups for resolution detection and tension decrease narrative validation.
 const ARC_RESOLUTION_WORDS = [
   'peace', 'truce', 'settle', 'settled', 'resolve', 'resolved', 'restore', 'restored',
   'order', 'calm', 'aftermath', 'alliance', 'ceasefire', 'victory', 'defeat', 'surrender',
@@ -128,90 +83,9 @@ const ARC_RESOLUTION_WORDS = [
   'contained', 'containment', 'restraint', 'resolution', 'legitimized', 'enthroned', 'ratified', 'repaired',
 ];
 
-function expandArcTokens(arc) {
-  const base = tokenize(`${arc.title || ''} ${arc.stakes || ''}`);
-  const kindSynonyms = ARC_KIND_SYNONYMS[arc.kind] || [];
-  return [...new Set([...base, ...kindSynonyms])];
-}
 
-const TOKEN_SYNONYM_GROUPS = new Map();
-for (const [kind, synonyms] of Object.entries(ARC_KIND_SYNONYMS)) {
-  const group = new Set([kind, ...synonyms]);
-  for (const token of group) {
-    TOKEN_SYNONYM_GROUPS.set(token, group);
-  }
-}
 
-function loadEvents(db) {
-  return db
-    .prepare(`
-      SELECT id, king_id, turn, card_json, summary, chosen_index, effects_json
-      FROM events
-      ORDER BY king_id ASC, turn ASC, id ASC
-    `)
-    .all()
-    .map((row) => ({
-      ...row,
-      card: safeJsonParse(row.card_json, {}),
-      effects: safeJsonParse(row.effects_json, {})
-    }));
-}
-
-function loadArcs(db) {
-  return db
-    .prepare(`
-      SELECT id, king_id, kind, status, title, stakes, created_turn, expires_turn
-      FROM arcs
-      ORDER BY king_id ASC, id ASC
-    `)
-    .all();
-}
-
-function loadKnowledge(db) {
-  return db
-    .prepare(`
-      SELECT id, king_id, turn, kind, tags_json, text
-      FROM knowledge
-      ORDER BY king_id ASC, turn ASC
-    `)
-    .all()
-    .map((row) => ({
-      ...row,
-      tags: safeJsonParse(row.tags_json, [])
-    }));
-}
-
-function loadWorldStates(db) {
-  return db
-    .prepare(`
-      SELECT king_id, turn, memory_json, constraints_json
-      FROM world_state
-    `)
-    .all()
-    .map((row) => ({
-      king_id: row.king_id,
-      turn: row.turn,
-      memory: safeJsonParse(row.memory_json, {}),
-      constraints: safeJsonParse(row.constraints_json, {})
-    }));
-}
-
-function groupByKing(rows) {
-  const map = new Map();
-  for (const row of rows) {
-    if (!map.has(row.king_id)) map.set(row.king_id, []);
-    map.get(row.king_id).push(row);
-  }
-  return map;
-}
-
-function summarizeEvent(eventRow) {
-  const manualSummary = String(eventRow.summary || '').trim();
-  const title = String(eventRow.card?.title || '').trim();
-  const description = String(eventRow.card?.description || '').trim();
-  return [title, description, manualSummary].filter(Boolean).join(' ').trim();
-}
-
+// A set of role related words to identify character for narrative object validation.
 const ROLE_WORD_SET = new Set([
   'king', 'queen', 'prince', 'princess', 'duke', 'duchess', 'count', 'countess',
   'lord', 'lady', 'sir', 'captain', 'general', 'marshal', 'bishop', 'abbot',
@@ -227,12 +101,135 @@ const ROLE_WORD_SET = new Set([
   'sailor', 'admiral',
 ]);
 
+
+
+// ---------------------------------- //
+// -------- Utility functions ------- //
+// ---------------------------------- //
+function safeJsonParse(text, fallback = null) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeText(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+
+
+// Tokenize text into normalized tokens with the filter of short words
+function tokenize(text) {
+  return normalizeText(text)
+    .split(' ')
+    .filter((token) => token.length >= 2 && !STOP_WORDS_2.has(token));
+}
+
+
+
+// Soft token overlap that considers synonyms and partial matches, returning a score between 0 and 1
+function jaccardOverlap(aTokens, bTokens) {
+  const firstSet = new Set(aTokens);
+  const secondSet = new Set(bTokens);
+  if (!firstSet.size || !secondSet.size) return 0;
+
+  let intersection = 0;
+  for (const token of firstSet) {
+    if (secondSet.has(token)) intersection += 1;
+  }
+
+  const union = new Set([...firstSet, ...secondSet]).size || 1;
+  return intersection / union;
+}
+
+
+
+// Adaptive token overlap that accounts for synonyms and partial matches, to detect semantic close tokens 
+function softTokenOverlap(aTokens, bTokens) {
+  const firstSet = new Set(aTokens);
+  const secondSet = new Set(bTokens);
+  if (!firstSet.size || !secondSet.size) return 0;
+
+  let intersection = 0;
+  for (const tokenA of firstSet) {
+    const synonymGroupA = TOKEN_SYNONYM_GROUPS.get(tokenA);
+    for (const tokenB of secondSet) {
+      if (
+        tokenA === tokenB ||
+        (tokenA.length >= 3 && tokenB.length >= 3 &&
+          (tokenA.startsWith(tokenB) || tokenB.startsWith(tokenA))) ||
+        (synonymGroupA && synonymGroupA.has(tokenB))
+      ) {
+        intersection++;
+        break;
+      }
+    }
+  }
+
+  const union = new Set([...firstSet, ...secondSet]).size || 1;
+  return intersection / union;
+}
+
+
+
+// Expand arc tokens with synonyms for better narrative validation match.
+function expandArcTokens(arc) {
+  const base = tokenize(`${arc.title || ''} ${arc.stakes || ''}`);
+  const kindSynonyms = ARC_KIND_SYNONYMS[arc.kind] || [];
+  return [...new Set([...base, ...kindSynonyms])];
+}
+
+
+
+// Create a mapping of all tokens to their synonym groups for quick lookup in soft token overlap.
+const TOKEN_SYNONYM_GROUPS = new Map();
+for (const [kind, synonyms] of Object.entries(ARC_KIND_SYNONYMS)) {
+  const group = new Set([kind, ...synonyms]);
+  for (const token of group) {
+    TOKEN_SYNONYM_GROUPS.set(token, group);
+  }
+}
+
+
+
+// Group events by king
+function groupByKing(rows) {
+  const map = new Map();
+  for (const row of rows) {
+    if (!map.has(row.king_id)) map.set(row.king_id, []);
+    map.get(row.king_id).push(row);
+  }
+  return map;
+}
+
+
+
+// Summarize an event by title, description and manual summary
+function summarizeEvent(eventRow) {
+  const manualSummary = String(eventRow.summary || '').trim();
+  const title = String(eventRow.card?.title || '').trim();
+  const description = String(eventRow.card?.description || '').trim();
+  return [title, description, manualSummary].filter(Boolean).join(' ').trim();
+}
+
+
+
+// Character name normalization
 function normalizeCharacterName(rawName) {
   const tokens = normalizeText(rawName).split(' ').filter(Boolean);
   const nonRole = tokens.filter((t) => !ROLE_WORD_SET.has(t));
   return nonRole[nonRole.length - 1] || null;
 }
 
+
+
+// Extract character entities 
 function extractCharacterEntities(text) {
   const source = String(text || '');
   if (!source) return [];
@@ -269,107 +266,114 @@ function extractCharacterEntities(text) {
   return [...entities];
 }
 
-function calculateRepetition(summaries) {
-  if (!summaries.length) return 0;
-  const uniqueCount = new Set(summaries).size;
-  return 1 - uniqueCount / summaries.length;
+
+
+// ------------------------------------ //
+// -------- Data Load Functions ------- //
+// ------------------------------------ //
+function loadEvents(db) {
+  return db
+    .prepare(`
+      SELECT id, king_id, turn, card_json, summary, chosen_index, effects_json
+      FROM events
+      ORDER BY king_id ASC, turn ASC, id ASC
+    `)
+    .all()
+    .map((row) => ({
+      ...row,
+      card: safeJsonParse(row.card_json, {}),
+      effects: safeJsonParse(row.effects_json, {})
+    }));
 }
 
-function calculateDiversity(summaries) {
-  if (!summaries.length) return 0;
-  const uniqueCount = new Set(summaries).size;
-  return uniqueCount / summaries.length;
+
+
+
+function loadArcs(db) {
+  return db
+    .prepare(`
+      SELECT id, king_id, kind, status, title, stakes, created_turn, expires_turn
+      FROM arcs
+      ORDER BY king_id ASC, id ASC
+    `)
+    .all();
 }
 
-function calculateKingNarrativeCohesion(eventsByKing) {
-  const tokenKingCount = new Map();
-  for (const [, rows] of eventsByKing) {
-    const kingVocab = new Set();
-    for (const row of rows) {
-      for (const token of tokenize(summarizeEvent(row))) kingVocab.add(token);
-    }
-    for (const token of kingVocab) {
-      tokenKingCount.set(token, (tokenKingCount.get(token) || 0) + 1);
-    }
-  }
 
-  const totalKings = eventsByKing.size || 1;
-  const idf = (token) => Math.log(1 + totalKings / (tokenKingCount.get(token) || 1));
 
-  const kingScores = [];
 
-  for (const [, rows] of eventsByKing) {
-    if (rows.length < 2) continue;
-
-    const eventTokenSets = rows.map((row) => new Set(tokenize(summarizeEvent(row))));
-
-    const tokenEventCount = new Map();
-    for (const tokenSet of eventTokenSets) {
-      for (const token of tokenSet) {
-        tokenEventCount.set(token, (tokenEventCount.get(token) || 0) + 1);
-      }
-    }
-
-    const sharedTokens = new Set(
-      [...tokenEventCount.entries()]
-        .filter(([, count]) => count >= 2)
-        .map(([token]) => token)
-    );
-
-    const eventScores = eventTokenSets.map((tokenSet) => {
-      if (!tokenSet.size) return 0;
-      let weightedShared = 0;
-      let weightedTotal = 0;
-      for (const token of tokenSet) {
-        const w = idf(token);
-        weightedTotal += w;
-        if (sharedTokens.has(token)) weightedShared += w;
-      }
-      return weightedTotal > 0 ? weightedShared / weightedTotal : 0;
-    });
-
-    kingScores.push(eventScores.reduce((a, b) => a + b, 0) / eventScores.length);
-  }
-
-  if (!kingScores.length) return 0;
-  return kingScores.reduce((a, b) => a + b, 0) / kingScores.length;
+function loadKnowledge(db) {
+  return db
+    .prepare(`
+      SELECT id, king_id, turn, kind, tags_json, text
+      FROM knowledge
+      ORDER BY king_id ASC, turn ASC
+    `)
+    .all()
+    .map((row) => ({
+      ...row,
+      tags: safeJsonParse(row.tags_json, [])
+    }));
 }
 
+
+
+
+function loadWorldStates(db) {
+  return db
+    .prepare(`
+      SELECT king_id, turn, memory_json, constraints_json
+      FROM world_state
+    `)
+    .all()
+    .map((row) => ({
+      king_id: row.king_id,
+      turn: row.turn,
+      memory: safeJsonParse(row.memory_json, {}),
+      constraints: safeJsonParse(row.constraints_json, {})
+    }));
+}
+
+
+
+// -------------------------------------- //
+// -------- Arc Utility Functions ------- //
+// -------------------------------------- //
 function buildGlobalIDF(events) {
-  const N = events.length || 1;
+  const eventLength = events.length || 1;
   const df = new Map();
-  for (const ev of events) {
-    for (const token of new Set(tokenize(summarizeEvent(ev)))) {
+  for (const event of events) {
+    for (const token of new Set(tokenize(summarizeEvent(event)))) {
       df.set(token, (df.get(token) || 0) + 1);
     }
   }
-  return (token) => Math.log(1 + N / (df.get(token) || 1));
+  return (token) => Math.log(1 + eventLength / (df.get(token) || 1));
 }
 
-function softTokenMatch(tokenA, tokenB) {
-  const synonymGroupA = TOKEN_SYNONYM_GROUPS.get(tokenA);
+function softTokenMatch(aToken, bToken) {
+  const synonymGroupA = TOKEN_SYNONYM_GROUPS.get(aToken);
   return (
-    tokenA === tokenB ||
-    (tokenA.length >= 3 && tokenB.length >= 3 &&
-      (tokenA.startsWith(tokenB) || tokenB.startsWith(tokenA))) ||
-    (synonymGroupA && synonymGroupA.has(tokenB))
+    aToken === bToken ||
+    (aToken.length >= 3 && bToken.length >= 3 &&
+      (aToken.startsWith(bToken) || bToken.startsWith(aToken))) ||
+    (synonymGroupA && synonymGroupA.has(bToken))
   );
 }
 
 function weightedTokenOverlap(aTokens, bTokens, idf) {
-  const a = [...new Set(aTokens)];
-  const b = [...new Set(bTokens)];
-  if (!a.length || !b.length) return 0;
+  const aSet = [...new Set(aTokens)];
+  const bSet = [...new Set(bTokens)];
+  if (!aSet.length || !bSet.length) return 0;
 
   let coveredWeight = 0;
   let totalWeight = 0;
 
-  for (const tokenA of a) {
-    const w = (0.5 * idf(tokenA)) + 0.5;
-    totalWeight += w;
-    for (const tokenB of b) {
+  for (const tokenA of aSet) {
+    const weight = (0.5 * idf(tokenA)) + 0.5;
+    totalWeight += weight;
+    for (const tokenB of bSet) {
       if (softTokenMatch(tokenA, tokenB)) {
-        coveredWeight += w;
+        coveredWeight += weight;
         break;
       }
     }
@@ -385,8 +389,8 @@ function clamp01(value) {
 function escalationOverlap(escalationWords, tokens) {
   const set = new Set(tokens);
   let count = 0;
-  for (const w of escalationWords) {
-    if (set.has(w)) count++;
+  for (const word of escalationWords) {
+    if (set.has(word)) count++;
   }
   return clamp01(count / 4);
 }
@@ -428,6 +432,94 @@ function eventTensionScore(event, arcTokens, idf) {
   );
 }
 
+
+
+// -------------------------------------------- //
+// -------- Narrative Testing Functions ------- //
+// -------------------------------------------- //
+
+// Test measures the system for repeated identical narrative events.
+// Each event summary is compared with all others. The ratio of unique summaries is calculated. 
+function calculateRepetition(summaries) {
+  if (!summaries.length) return 0;
+  const uniqueCount = new Set(summaries).size;
+  return 1 - uniqueCount / summaries.length;
+}
+
+
+
+// The test measures the ratio of unique events to the total number.
+// This is the reverse value according to the previous test. 
+function calculateDiversity(summaries) {
+  if (!summaries.length) return 0;
+  const uniqueCount = new Set(summaries).size;
+  return uniqueCount / summaries.length;
+}
+
+
+
+// The test measures unequal shared vocabulary across full reign.
+// This identifies that each reign has own vocabulary that is used during card generation. 
+// Tokens are weighted based on IDF to discount common words such as king, lord, court, reign. 
+function calculateKingVocabularyConsistency(eventsByKing) {
+  const tokenKingCount = new Map();
+  for (const [, rows] of eventsByKing) {
+    const kingVocab = new Set();
+    for (const row of rows) {
+      for (const token of tokenize(summarizeEvent(row))) kingVocab.add(token);
+    }
+    for (const token of kingVocab) {
+      tokenKingCount.set(token, (tokenKingCount.get(token) || 0) + 1);
+    }
+  }
+
+  const totalKings = eventsByKing.size || 1;
+  const idf = (token) => Math.log(1 + totalKings / (tokenKingCount.get(token) || 1));
+
+  const kingScores = [];
+
+  for (const [, rows] of eventsByKing) {
+    if (rows.length < 2) continue;
+
+    const eventTokenSets = rows.map((row) => new Set(tokenize(summarizeEvent(row))));
+
+    const tokenEventCount = new Map();
+    for (const tokenSet of eventTokenSets) {
+      for (const token of tokenSet) {
+        tokenEventCount.set(token, (tokenEventCount.get(token) || 0) + 1);
+      }
+    }
+
+    const sharedTokens = new Set(
+      [...tokenEventCount.entries()]
+        .filter(([, count]) => count >= 2)
+        .map(([token]) => token)
+    );
+
+    const eventScores = eventTokenSets.map((tokenSet) => {
+      if (!tokenSet.size) return 0;
+      let weightedShared = 0;
+      let weightedTotal = 0;
+      for (const token of tokenSet) {
+        const weight = idf(token);
+        weightedTotal += weight;
+        if (sharedTokens.has(token)) weightedShared += weight;
+      }
+      return weightedTotal > 0 ? weightedShared / weightedTotal : 0;
+    });
+
+    kingScores.push(eventScores.reduce((a, b) => a + b, 0) / eventScores.length);
+  }
+
+  if (!kingScores.length) return 0;
+  return kingScores.reduce((a, b) => a + b, 0) / kingScores.length;
+}
+
+
+
+// The test checks events correspond to one theme.
+// Arc tokens which includes arc stakes, title, kind tokens expanded with dictionary predefined synonyms.
+// This token collection is used to compare event tokens with arc tokens. 
 function calculateArcNarrativeAlignment(events, arcs, idf) {
   if (!arcs.length || !events.length) return 0;
 
@@ -439,32 +531,32 @@ function calculateArcNarrativeAlignment(events, arcs, idf) {
 
     const expiresAt = arc.expires_turn != null ? arc.expires_turn : Infinity;
     const arcEvents = events.filter(
-      (ev) =>
-        ev.king_id === arc.king_id &&
-        ev.turn >= arc.created_turn &&
-        ev.turn <= expiresAt
+      (event) =>
+        event.king_id === arc.king_id &&
+        event.turn >= arc.created_turn &&
+        event.turn <= expiresAt
     );
 
     if (!arcEvents.length) continue;
 
-    const alignmentScores = arcEvents.map((ev) => {
-      const evTokens = [...new Set(tokenize(summarizeEvent(ev)))];
-      if (!evTokens.length) return 0;
+    const alignmentScores = arcEvents.map((event) => {
+      const eventTokens = [...new Set(tokenize(summarizeEvent(event)))];
+      if (!eventTokens.length) return 0;
 
       let coveredWeight = 0;
       let totalWeight = 0;
       for (const arcToken of arcTokens) {
-        const w = idf(arcToken);
-        totalWeight += w;
+        const weight = idf(arcToken);
+        totalWeight += weight;
         const synonymGroup = TOKEN_SYNONYM_GROUPS.get(arcToken);
-        for (const evToken of evTokens) {
+        for (const evToken of eventTokens) {
           if (
             arcToken === evToken ||
             (arcToken.length >= 3 && evToken.length >= 3 &&
               (arcToken.startsWith(evToken) || evToken.startsWith(arcToken))) ||
             (synonymGroup && synonymGroup.has(evToken))
           ) {
-            coveredWeight += w;
+            coveredWeight += weight;
             break;
           }
         }
@@ -472,7 +564,7 @@ function calculateArcNarrativeAlignment(events, arcs, idf) {
       const recall = totalWeight > 0 ? coveredWeight / totalWeight : 0;
 
       let arcMatchedEvTokens = 0;
-      for (const evToken of evTokens) {
+      for (const evToken of eventTokens) {
         const synonymGroupEv = TOKEN_SYNONYM_GROUPS.get(evToken);
         for (const arcToken of arcTokens) {
           if (
@@ -486,7 +578,7 @@ function calculateArcNarrativeAlignment(events, arcs, idf) {
           }
         }
       }
-      const precision = Math.min((arcMatchedEvTokens / evTokens.length) * 4, 1.0);
+      const precision = Math.min((arcMatchedEvTokens / eventTokens.length) * 4, 1.0);
 
       return 0.75 * recall + 0.25 * precision;
     });
@@ -499,7 +591,11 @@ function calculateArcNarrativeAlignment(events, arcs, idf) {
   return scores.reduce((a, b) => a + b, 0) / scores.length;
 }
 
-function calculateArcInternalCausality(events, arcs, idf) {
+
+
+// The test ensures events inside an arc respond to previous arc events.
+// The method uses a sliding window over previous arc events. Window accumulates events up to 5 event limits
+function calculateArcNarrativeCausality(events, arcs, idf) {
   const WINDOW = 5;
   if (!arcs.length || !events.length) return 0;
 
@@ -509,10 +605,10 @@ function calculateArcInternalCausality(events, arcs, idf) {
     const expiresAt = arc.expires_turn != null ? arc.expires_turn : Infinity;
     const arcEvents = events
       .filter(
-        (ev) =>
-          ev.king_id === arc.king_id &&
-          ev.turn >= arc.created_turn &&
-          ev.turn <= expiresAt
+        (event) =>
+          event.king_id === arc.king_id &&
+          event.turn >= arc.created_turn &&
+          event.turn <= expiresAt
       )
       .sort((a, b) => (a.turn - b.turn) || (a.id - b.id));
 
@@ -542,6 +638,13 @@ function calculateArcInternalCausality(events, arcs, idf) {
   return arcScores.reduce((a, b) => a + b, 0) / arcScores.length;
 }
 
+
+
+// The arc escalation test measures narrative tension increase across the arc.
+// Function analyzes each arc independently and selects events of this arc. 
+// Lexical escalation parameter is calculated based on event tokens which are validated for the existence of crisis arc words such as riot, attack, collapse.
+// Arc crisis words are collected in predefined vocabulary.
+// Arc coherence is calculated based on arc and event tokens by weighted token overlap. 
 function calculateArcEscalation(events, arcs, idf) {
   if (!arcs.length || !events.length) return 0;
 
@@ -551,17 +654,17 @@ function calculateArcEscalation(events, arcs, idf) {
     const expiresAt = arc.expires_turn != null ? arc.expires_turn : Infinity;
     const arcEvents = events
       .filter(
-        (ev) =>
-          ev.king_id === arc.king_id &&
-          ev.turn >= arc.created_turn &&
-          ev.turn <= expiresAt
+        (event) =>
+          event.king_id === arc.king_id &&
+          event.turn >= arc.created_turn &&
+          event.turn <= expiresAt
       )
       .sort((a, b) => (a.turn - b.turn) || (a.id - b.id));
 
     if (arcEvents.length < 2) continue;
 
     const arcTokens = expandArcTokens(arc);
-    const tensions = arcEvents.map((ev) => eventTensionScore(ev, arcTokens, idf));
+    const tensions = arcEvents.map((event) => eventTensionScore(event, arcTokens, idf));
 
     let weightedTrend = 0;
     let weightTotal = 0;
@@ -589,6 +692,10 @@ function calculateArcEscalation(events, arcs, idf) {
   return arcScores.reduce((a, b) => a + b, 0) / arcScores.length;
 }
 
+
+
+// The test measures the final event card and resolution consistency. The final event and arc are tokenized.
+// The thematic consistency between arc and event is evaluated by weighted soft token overlap.
 function calculateArcResolutionConsistency(events, arcs, idf) {
   if (!arcs.length || !events.length) return 0;
 
@@ -600,10 +707,10 @@ function calculateArcResolutionConsistency(events, arcs, idf) {
     const expiresAt = arc.expires_turn != null ? arc.expires_turn : Infinity;
     const arcEvents = events
       .filter(
-        (ev) =>
-          ev.king_id === arc.king_id &&
-          ev.turn >= arc.created_turn &&
-          ev.turn <= expiresAt
+        (event) =>
+          event.king_id === arc.king_id &&
+          event.turn >= arc.created_turn &&
+          event.turn <= expiresAt
       )
       .sort((a, b) => (a.turn - b.turn) || (a.id - b.id));
 
@@ -644,7 +751,12 @@ function calculateArcResolutionConsistency(events, arcs, idf) {
   return scores.reduce((a, b) => a + b, 0) / scores.length;
 }
 
-function calculateNarrativeRecurrence(events, knowledge) {
+
+
+// Test measures events reference to the recent narrative context. 
+// Each event is compared to the previous 5 turns.
+// It includes events and knowledge entries comparison. 
+function calculateNarrativeSimilarity(events, knowledge) {
   const WINDOW = 5;
 
   const knowledgeByKing = new Map();
@@ -654,20 +766,20 @@ function calculateNarrativeRecurrence(events, knowledge) {
   }
 
   const eventsByKingMap = new Map();
-  for (const ev of events) {
-    if (!eventsByKingMap.has(ev.king_id)) eventsByKingMap.set(ev.king_id, []);
-    eventsByKingMap.get(ev.king_id).push(ev);
+  for (const event of events) {
+    if (!eventsByKingMap.has(event.king_id)) eventsByKingMap.set(event.king_id, []);
+    eventsByKingMap.get(event.king_id).push(event);
   }
 
   const scores = [];
-  for (const ev of events) {
-    const windowMin = ev.turn - WINDOW;
-    const windowMax = ev.turn - 1;
+  for (const event of events) {
+    const windowMin = event.turn - WINDOW;
+    const windowMax = event.turn - 1;
 
-    const recentEvents = (eventsByKingMap.get(ev.king_id) || []).filter(
+    const recentEvents = (eventsByKingMap.get(event.king_id) || []).filter(
       (other) => other.turn >= windowMin && other.turn <= windowMax
     );
-    const recentKnowledge = (knowledgeByKing.get(ev.king_id) || []).filter(
+    const recentKnowledge = (knowledgeByKing.get(event.king_id) || []).filter(
       (k) => k.turn >= windowMin && k.turn <= windowMax
     );
 
@@ -683,7 +795,7 @@ function calculateNarrativeRecurrence(events, knowledge) {
 
     if (!contextTokens.length) continue;
 
-    const eventTokens = tokenize(summarizeEvent(ev));
+    const eventTokens = tokenize(summarizeEvent(event));
     if (!eventTokens.length) continue;
 
     scores.push(softTokenOverlap(eventTokens, contextTokens));
@@ -693,6 +805,11 @@ function calculateNarrativeRecurrence(events, knowledge) {
   return scores.reduce((a, b) => a + b, 0) / scores.length;
 }
 
+
+
+//The test measures that events share king and reign themes.
+// The method identifies tokens that appear in 20%-80% of events.
+// These tokens are considered thematic keywords. Each event is evaluated for coverage of themes. 
 function calculateGlobalCoherence(eventsByKing) {
   const kingScores = [];
 
@@ -736,6 +853,12 @@ function calculateGlobalCoherence(eventsByKing) {
   return kingScores.reduce((a, b) => a + b, 0) / kingScores.length;
 }
 
+
+
+// The test checks narrative characters reappear across the reign. 
+// The method extracts characters and heroes using NLP and dictionary of roles.
+// Entities counted per king with requirements.
+// Requirements consist of entities must appear in 2 events or more and must less than 35% percent of king reigns. 
 function calculateCharacterConsistency(eventsByKing) {
   const totalKings = eventsByKing.size || 1;
 
@@ -798,6 +921,11 @@ function calculateCharacterConsistency(eventsByKing) {
   return kingScores.reduce((a, b) => a + b, 0) / kingScores.length;
 }
 
+
+
+// The test ensures that the knowledge and world state base reflect actual events. The test validation includes:
+// Knowledge coverage - events should have a knowledge entry recorded within turns. 
+// World state coverage - the world's recent themes in world state memory should include tokens and themes from the last event.
 function calculateKnowledgeWorldConsistency(events, knowledge, worldStates) {
   const knowledgeTurnsByKing = new Map();
   for (const entry of knowledge) {
@@ -806,16 +934,16 @@ function calculateKnowledgeWorldConsistency(events, knowledge, worldStates) {
   }
 
   let coveredEvents = 0;
-  for (const ev of events) {
-    const turns = knowledgeTurnsByKing.get(ev.king_id) || new Set();
-    if ([-3, -2, -1, 0, 1, 2, 3].some((offset) => turns.has(ev.turn + offset))) coveredEvents++;
+  for (const event of events) {
+    const turns = knowledgeTurnsByKing.get(event.king_id) || new Set();
+    if ([-3, -2, -1, 0, 1, 2, 3].some((offset) => turns.has(event.turn + offset))) coveredEvents++;
   }
   const coverageScore = events.length ? coveredEvents / events.length : 0;
 
   const eventsByKingMap = new Map();
-  for (const ev of events) {
-    if (!eventsByKingMap.has(ev.king_id)) eventsByKingMap.set(ev.king_id, []);
-    eventsByKingMap.get(ev.king_id).push(ev);
+  for (const event of events) {
+    if (!eventsByKingMap.has(event.king_id)) eventsByKingMap.set(event.king_id, []);
+    eventsByKingMap.get(event.king_id).push(event);
   }
 
   const themeScores = [];
@@ -827,8 +955,8 @@ function calculateKnowledgeWorldConsistency(events, knowledge, worldStates) {
     if (!recentEvents.length) continue;
 
     const recentTokens = new Set();
-    for (const ev of recentEvents) {
-      for (const token of tokenize(summarizeEvent(ev))) recentTokens.add(token);
+    for (const event of recentEvents) {
+      for (const token of tokenize(summarizeEvent(event))) recentTokens.add(token);
     }
 
     const themeTokens = new Set(themes.flatMap((t) => tokenize(String(t || ''))));
@@ -848,6 +976,11 @@ function calculateKnowledgeWorldConsistency(events, knowledge, worldStates) {
   return (coverageScore + themeScore) / 2;
 }
 
+
+
+// The narrative entropy test measures the lexical diversity of events.
+// The score is based on Shannon entropy, which evaluates the uncertainty of a probability distribution. 
+// Entropy is the average amount of information in a message. 
 function calculateNarrativeEntropy(eventsByKing) {
   const kingEntropies = [];
 
@@ -879,7 +1012,12 @@ function calculateNarrativeEntropy(eventsByKing) {
   return kingEntropies.reduce((a, b) => a + b, 0) / kingEntropies.length;
 }
 
-function calculateLocalEventCoherence(eventsByKing, windowSize = 5) {
+
+
+// The local event coherence test measures the density of a theme inside the event block.
+// Block contains 5 sequential event validation.
+// The method contains a sliding window of 5 events and counts tokens shared between multiple events. 
+function calculateEventCoherence(eventsByKing, windowSize = 5) {
   const windowScores = [];
 
   for (const [, rows] of eventsByKing) {
@@ -907,12 +1045,19 @@ function calculateLocalEventCoherence(eventsByKing, windowSize = 5) {
   return windowScores.reduce((a, b) => a + b, 0) / windowScores.length;
 }
 
+
+
+// The test calculates the ratio of the resolved arc to the total arcs.
 function calculateArcCompletion(arcs) {
   if (!arcs.length) return 0;
   const completed = arcs.filter((arc) => arc.status === 'resolved' || arc.status === 'failed').length;
   return completed / arcs.length;
 }
 
+
+
+// This test measures the average magnitude of gameplay changes per event. In the other words, metric volatility.
+// It collects the event effects from the dataset and calculates an average of the metric absolute values
 function calculateMetricVolatility(events) {
   const keys = ['army', 'economy', 'loyalty', 'diplomacy'];
   const changes = [];
@@ -931,16 +1076,14 @@ function calculateMetricVolatility(events) {
   return changes.reduce((acc, n) => acc + n, 0) / changes.length;
 }
 
-function formatScore(value, digits = 2) {
-  return Number(value || 0).toFixed(digits);
-}
 
-function print(line = '') {
-  process.stdout.write(`${line}\n`);
-}
 
-describe('Narrative Evaluation (database-only analysis)', () => {
-  test('analyzes generated narrative quality from existing test database', () => {
+// ------------------------------------------ //
+// ----------- Narrative Testing ------------ //
+// ------------------------------------------ //
+
+describe('Narrative Testing', () => {
+  test('analyze generated narrative quality based on test database', () => {
     const db = new Database('./test.db', { readonly: true });
 
     const events = loadEvents(db);
@@ -956,19 +1099,19 @@ describe('Narrative Evaluation (database-only analysis)', () => {
 
     const repetitionScore = calculateRepetition(summaries);
     const diversityScore = calculateDiversity(summaries);
-    const kingCohesion = calculateKingNarrativeCohesion(eventsByKing);
+    const kingCohesion = calculateKingVocabularyConsistency(eventsByKing);
     const arcAlignment = calculateArcNarrativeAlignment(events, arcs, idf);
-    const arcInternalCausality = calculateArcInternalCausality(events, arcs, idf);
+    const arcInternalCausality = calculateArcNarrativeCausality(events, arcs, idf);
     const arcEscalation = calculateArcEscalation(events, arcs, idf);
     const arcResolutionConsistency = calculateArcResolutionConsistency(events, arcs, idf);
     const arcCompletionRate = calculateArcCompletion(arcs);
     const metricVolatility = calculateMetricVolatility(events);
-    const narrativeRecurrence = calculateNarrativeRecurrence(events, knowledge);
+    const narrativeRecurrence = calculateNarrativeSimilarity(events, knowledge);
     const globalCoherence = calculateGlobalCoherence(eventsByKing);
     const characterConsistency = calculateCharacterConsistency(eventsByKing);
     const knowledgeWorldConsistency = calculateKnowledgeWorldConsistency(events, knowledge, worldStates);
     const narrativeEntropy = calculateNarrativeEntropy(eventsByKing);
-    const localCoherence = calculateLocalEventCoherence(eventsByKing);
+    const localCoherence = calculateEventCoherence(eventsByKing);
 
     print();
     print('Narrative Analysis Report');
@@ -981,10 +1124,10 @@ describe('Narrative Evaluation (database-only analysis)', () => {
     print(`Narrative entropy:             ${formatScore(narrativeEntropy)}   (0.80–0.95 is healthy)`);
     print();
     print('-- Coherence & Integrity --');
-    print(`Narrative Recurrence:          ${formatScore(narrativeRecurrence)}   (events grounded in prior knowledge)`);
+    print(`Narrative Similarity:          ${formatScore(narrativeRecurrence)}   (events grounded in prior knowledge)`);
     print(`Global coherence:              ${formatScore(globalCoherence)}   (events cover king-level themes)`);
-    print(`King narrative cohesion:       ${formatScore(kingCohesion)}   (shared vocabulary across full reign)`);
-    print(`Local event coherence (w=5):   ${formatScore(localCoherence)}   (shared tokens in 5-event windows)`);
+    print(`King vocabulary consistency:   ${formatScore(kingCohesion)}   (shared vocabulary across full reign)`);
+    print(`Event coherence:   ${formatScore(localCoherence)}   (shared tokens in 5-event windows)`);
     print();
     print('-- Character & World --');
     print(`Character consistency:         ${formatScore(characterConsistency)}   (recurring specific entities per king)`);
@@ -992,7 +1135,7 @@ describe('Narrative Evaluation (database-only analysis)', () => {
     print();
     print('-- Arc Structure --');
     print(`Arc narrative alignment:       ${formatScore(arcAlignment)}   (events reference their arc theme)`);
-    print(`Arc internal causality:        ${formatScore(arcInternalCausality)}   (each event reflects recent arc context)`);
+    print(`Arc narrative causality:        ${formatScore(arcInternalCausality)}   (each event reflects recent arc context)`);
     print(`Arc escalation:                ${formatScore(arcEscalation)}   (difficulty/danger rises across arc turns)`);
     print(`Arc resolution consistency:    ${formatScore(arcResolutionConsistency)}   (finale references theme + stabilizes)`);
     print(`Arc completion rate:           ${formatScore(arcCompletionRate)}   (resolved+failed / total)`);

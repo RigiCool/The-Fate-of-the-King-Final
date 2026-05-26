@@ -2,8 +2,8 @@ process.env.DB_PATH = './test.db';
 require('dotenv').config();
 const { db, getWorldRow, getMetrics, getActiveArc, getRecentEventSummaries, getRecentEventCards, getKingRow } = require('../db');
 const { makeValidator, parseStrictJson, normalizeCard } = require('../validator');
-const { CARD_SCHEMA } = require('../schema/card_schema');
-const { KING_SCHEMA } = require('../schema/king_schema');
+const { CARD_SCHEMA } = require('../schema/card-schema.js');
+const { KING_SCHEMA } = require('../schema/king-schema.js');
 
 const {
   insertKnowledge,
@@ -12,7 +12,7 @@ const {
   buildPlannerPacket,
   selectAnchors,
   buildRetrievalQuery
-} = require('../planner/index.js');
+} = require('../planner/planner.js');
 const {
   normalizeArcSeed,
   defaultArcSeed,
@@ -26,8 +26,8 @@ const {
   ARC_LEN_MIN,
   ARC_LEN_MAX,
   pickArcGap
-} = require('../world/arc_manager.js');
-const { createInitialWorldState, applyChoiceToMemory } = require('../world/world_state.js');
+} = require('../world/arc-manager.js');
+const { createInitialWorldState, applyChoiceToMemory } = require('../world/world-state.js');
 
 function clampMetric(x) {
   const n = Number(x);
@@ -81,26 +81,34 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
     for (let i = 0; i < 50 && !gameOver; i++) {
       const worldRow = getWorldRow(kingId);
       const turn = worldRow ? worldRow.turn : i;
+
       memory = worldRow ? worldRow.memory : memory;
       constraints = worldRow ? worldRow.constraints : constraints;
       metrics = getMetrics(kingId);
+
       let activeArc = getActiveArc(kingId);
+
       console.log("activeArc", activeArc);
       memory = ensureArcCadenceMemory(memory);
+
       const kingRow = getKingRow(kingId);
       const kingName = kingRow?.name ? String(kingRow.name) : "SimKing";
       const plannerPacket = buildPlannerPacket(metrics, { turn, memory, constraints }, activeArc);
       const pending = memory?.pendingArcResolution || null;
       const pendingArcId = pending?.arcId ?? null;
       const lastFinaleArcId = memory?.lastFinaleArcId ?? null;
+      
       const pendingKey =
         pending && (pendingArcId == null)
           ? `${String(pending.title || "")}|${String(pending.kind || "")}|${String(pending.outcome || "")}`.slice(0, 220)
           : null;
-      const isFinale =
+      
+          const isFinale =
         (!!pending && pendingArcId != null && pendingArcId !== lastFinaleArcId) ||
         (!!pendingKey && memory.lastFinaleKey !== pendingKey);
+      
       console.log(`Turn ${turn}: isFinale=${isFinale}, pendingArcId=${pendingArcId}, lastFinaleArcId=${lastFinaleArcId}, pendingKey=${pendingKey}, lastFinaleKey=${memory.lastFinaleKey}`);
+      
       const arcStartEligible = !activeArc && !isFinale && isArcStartEligible({ memory, currentTurn: turn + 1 });
 
       if (isFinale) {
@@ -131,14 +139,17 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
 
       let recentSummaries = [];
       let antiRepeatSection = "- (none)";
+      
       if (!activeArc && !isFinale) {
         recentSummaries = getRecentEventSummaries(kingId, 4);
         antiRepeatSection = recentSummaries.length ? recentSummaries.join("\n") : "- (none)";
       }
+      
       const antiRepeatBlock = (!activeArc && !isFinale) ? `Anti-repeat (DO NOT repeat these recent situations):\n${antiRepeatSection}\n` : "";
       const recentCards = getRecentEventCards(kingId, 5);
 
       let arcPacing = null;
+      
       if (activeArc && activeArc.status === "active") {
         const totalTurns = Math.max(1, (activeArc.expires_turn - activeArc.created_turn));
         const progressTurns = Math.max(0, turn + 1 - activeArc.created_turn);
@@ -147,6 +158,7 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
       }
 
       let directive;
+      
       if (isFinale) {
         directive = {
           mode: "arc_resolution",
@@ -165,24 +177,30 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
 
       const userPrompt = `GAME: The Fate of the King\n\nMETRICS (0..300, higher is better):\n${JSON.stringify(metrics)}\n\nDIRECTIVE:\n${JSON.stringify(directive)}\n\nACTIVE ARC PACING:\n${JSON.stringify(arcPacing)}\n\nANTI-REPETITION RULES:\n${antiRepeatBlock}\nBACKGROUND KNOWLEDGE:\n${anchors}\n\nTASK:\n- Generate ONE event card with:\n  - title\n  - description\n  - 2 choices\n  - each choice has:\n      - text\n      - effects (integer changes -20..20)\n\nMODE RULES:\n- If ACTIVE arc exists: escalate or reveal new development.\n- If NO active arc:\n    - If arcStartEligible=false: generate standalone side quest.\n    - If arcStartEligible=true: you should include \"arc\" seed.\n\nLONG ARC RULE (totalTurns >= 6):\n- Include investigation, mystery, hidden motive, suspect, or treasure trail progression.`.trim();
       const systemPrompt = `ROLE: You are a professional dark medieval narrative designer.\n\nDESIGN RULES:\n- Grounded medieval setting. No modern tech.\n- Maintain internal world consistency.\n- Create tension and meaningful trade-offs.\n- Avoid trivial flavor events\n- Avoid repetition of previously used structures.\n- Ensure narrative forward motion.\n- Escalate active arcs.\n- Description 4 of 10\n- Temperature 1\n\nMULTI-STEP INTERNAL REASONING (do internally, do NOT reveal):\n1. Identify current world pressure (political, economic, religious, military, personal).\n2. Connect it to active arc or world state.\n3. Create escalating development.\n4. Design 2 asymmetric choices.\n\nMODE RULES:\n- Long arcs (>=6 turns): include investigation or clue progression.\n- Effects: integers [-20..20].\n- Tone: dark, medieval, politically and morally complex.\n- Output: ONLY Valid JSON matching schema.`.trim();
-      const { card, validation } = await require('./safeGenerateCard').generateCard(userPrompt, {
+      
+      const { card, validation } = await require('./safe-generate-card.js').generateCard(userPrompt, {
         systemPrompt,
         recentCards,
         maxAttempts: 3
       });
+      
       expect(card).toBeDefined();
+      
       if (!validation.ok) {
         console.error('Card validation failed:', validation.errors);
         console.error('Card object:', JSON.stringify(card, null, 2));
       }
+      
       expect(validation.ok).toBe(true);
       const normCard = normalizeCard(card);
+      
       expect(validateCard(normCard).ok).toBe(true);
       const simChoiceIdx = Math.floor(Math.random() * 2);
       const simChoice = normCard.choices[simChoiceIdx];
 
       const supposedTurn = (turn ?? 0) + 1;
       const isFinaleChoice = Number.isInteger(memory?.finalePendingTurn) && memory.finalePendingTurn === supposedTurn;
+      
       const simEff = isFinaleChoice
         ? { army: 0, economy: 0, loyalty: 0, diplomacy: 0 }
         : (simChoice.effects || {});
@@ -208,6 +226,7 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
           metrics[key] = clampMetric(metrics[key] + simEff[key]);
         }
       }
+      
       db.prepare('UPDATE metrics SET army=?, economy=?, loyalty=?, diplomacy=? WHERE king_id=?')
         .run(metrics.army, metrics.economy, metrics.loyalty, metrics.diplomacy, kingId);
 
@@ -235,6 +254,7 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
       });
 
       activeArc = db.prepare("SELECT * FROM arcs WHERE king_id=? AND status='active' LIMIT 1").get(kingId) || null;
+      
       if (activeArc) {
 
         const eff = simEff;
@@ -280,6 +300,7 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
           });
         }
       }
+      
       activeArc = db.prepare("SELECT * FROM arcs WHERE king_id=? AND status='active' LIMIT 1").get(kingId) || null;
 
       if (!activeArc && !isFinaleChoice) {
@@ -340,6 +361,7 @@ describe('Full Game Simulation (50 queries, persistent test.db, full logic)', ()
       }
 
       if (!Array.isArray(newWorld.memory.recentThemes)) newWorld.memory.recentThemes = [];
+      
       newWorld.memory.recentThemes.unshift(plannerPacket.theme);
       newWorld.memory.recentThemes = newWorld.memory.recentThemes.slice(0, 10);
     }

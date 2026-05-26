@@ -1,4 +1,4 @@
-const { ARC_SEED_SCHEMA } = require("./arc_seed_schema.js");
+const { ARC_SEED_SCHEMA } = require("./arc-seed-schema.js");
 
 const CARD_SCHEMA = {
   name: "card",
@@ -12,14 +12,14 @@ const CARD_SCHEMA = {
         type: "string",
         minLength: 1,
         maxLength: 120,
-        description: "Короткий заголовок ситуации"
+        description: "Short title of the situation"
       },
 
       description: {
         type: "string",
         minLength: 1,
         maxLength: 800,
-        description: "Описание ситуации перед королём"
+        description: "Description of the situation before the king"
       },
 
       choices: {

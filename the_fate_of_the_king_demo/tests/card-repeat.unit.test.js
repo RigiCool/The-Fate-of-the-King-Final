@@ -2,10 +2,10 @@ const {
   isNearDuplicateCard,
   buildRepeatAvoidanceBlock,
   buildFallbackCard
-} = require("../helpers/card_repeat");
+} = require("../helpers/card-repeat");
 
 describe("card repeat helper", () => {
-  test("detects near-duplicate title and description", () => {
+  test("detects duplicate title and description", () => {
     const recentCards = [
       {
         title: "The Silver Tax",
@@ -21,7 +21,7 @@ describe("card repeat helper", () => {
     expect(isNearDuplicateCard(duplicate, recentCards).duplicate).toBe(true);
   });
 
-  test("builds hard anti-repeat prompt block from recent cards", () => {
+  test("generate hard anti-repeat prompt block from recent cards", () => {
     const block = buildRepeatAvoidanceBlock([
       { title: "The Silver Tax", description: "A grim levy on silver is proposed." }
     ]);
@@ -30,7 +30,7 @@ describe("card repeat helper", () => {
     expect(block).toContain("The Silver Tax");
   });
 
-  test("fallback card keeps stable title but varies description with prompt context", () => {
+  test("generate fallback card with constant title but description variation based on prompt context", () => {
     const card = buildFallbackCard("A rebellion threatens the border fort.", { attempt: 2 });
 
     expect(card.title).toBe("Fallback Card");

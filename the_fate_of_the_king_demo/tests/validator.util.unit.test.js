@@ -1,8 +1,8 @@
-const { clamp, extractFirstJsonObject, parseStrictJson } = require("../validator/index.js");
+const { clamp, extractFirstJsonObject, parseStrictJson } = require("../validator/validator.js");
 
 describe("validator utilities", () => {
   describe("clamp", () => {
-    it("clamps within range", () => {
+    it("clamp within range", () => {
       expect(clamp(5, 1, 10)).toBe(5);
       expect(clamp(-5, 1, 10)).toBe(1);
       expect(clamp(15, 1, 10)).toBe(10);
@@ -10,28 +10,28 @@ describe("validator utilities", () => {
   });
 
   describe("extractFirstJsonObject", () => {
-    it("extracts first JSON object from string", () => {
+    it("extract first JSON object from string", () => {
       expect(extractFirstJsonObject("foo {\"a\":1} bar {\"b\":2}")).toBe("{\"a\":1}");
     });
-    it("returns null if no object", () => {
+    it("return null if object not found", () => {
       expect(extractFirstJsonObject("no braces here")).toBeNull();
     });
   });
 
   describe("parseStrictJson", () => {
-    it("parses valid JSON string", () => {
+    it("parse valid JSON", () => {
       expect(parseStrictJson('{"a":1}')).toEqual({a:1});
     });
-    it("returns null for invalid JSON", () => {
+    it("return null for invalid JSON", () => {
       expect(parseStrictJson('not json')).toBeNull();
     });
-    it("extracts and parses first object if possible", () => {
+    it("extract and parse first object", () => {
       expect(parseStrictJson('foo {"a":2} bar')).toEqual({a:2});
     });
-    it("returns object as-is if already object", () => {
+    it("return object if it is object", () => {
       expect(parseStrictJson({b:3})).toEqual({b:3});
     });
-    it("returns null for null/undefined", () => {
+    it("return null for undefined", () => {
       expect(parseStrictJson(null)).toBeNull();
       expect(parseStrictJson(undefined)).toBeNull();
     });

@@ -1,3 +1,4 @@
+/* Root */
 :root {
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.5;
@@ -13,6 +14,14 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+#root {
+  width: 100%;
+  height: 100%;
+}
+
+
+
+/* Link */
 a {
   font-weight: 500;
   color: #646cff;
@@ -23,6 +32,9 @@ a:hover {
   color: #535bf2;
 }
 
+
+
+/* Body */
 body {
   margin: 0;
   display: flex;
@@ -37,6 +49,9 @@ h1 {
   line-height: 1.1;
 }
 
+
+
+/* Button */
 button {
   border-radius: 8px;
   border: 1px solid transparent;
@@ -58,12 +73,9 @@ button:focus-visible {
   outline: 4px auto -webkit-focus-ring-color;
 }
 
-#root {
-  width: 100%;
-  height: 100%;
-}
 
 
+/* Card container */
 .container {
   width: 100%;
   height: 100%;
@@ -125,6 +137,9 @@ button:focus-visible {
   background: rgba(200, 153, 0, 0.562);
 }
 
+
+
+/* Header */
 .home {
   display: flex;
   flex-direction: column;
@@ -184,6 +199,9 @@ button:focus-visible {
   color: rgb(253, 222, 84);
 }
 
+
+
+/* King */
 .king-refresh-btn {
   align-items: start;
 }
@@ -217,6 +235,9 @@ button:focus-visible {
   color: rgb(204, 148, 43);
 }
 
+
+
+/* Metrics */
 .metrics {
   display: flex;
   flex-direction: row;
@@ -256,6 +277,9 @@ button:focus-visible {
   transition: width 0.3s ease;
 }
 
+
+
+/* Load Animation */
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -408,6 +432,7 @@ button:focus-visible {
 
 
 
+/* Card Animation */
 .card-choice.left {
   font-size: 32px;
   color: rgb(255, 233, 106);
@@ -432,6 +457,7 @@ button:focus-visible {
 
 
 
+/* Media */
 @media (prefers-color-scheme: light) {
   :root {
     color: #ffffff;

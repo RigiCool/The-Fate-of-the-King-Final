@@ -1,10 +1,13 @@
+// ------------------------------ //
+// ---------- Database ---------- //
+// ------------------------------ //
 const Database = require("better-sqlite3");
-
-
 const DB_PATH = process.env.DB_PATH || "./game.db";
 const db = new Database(DB_PATH);
 
 
+
+// Initialize database tables if they don't exist
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,38 +107,51 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
 );
 `);
 
+
+
 function ensureKingsUserIdColumn() {
-  const cols = db.prepare(`PRAGMA table_info(kings)`).all().map(r => r.name);
-  if (!cols.includes("user_id")) {
+  const columns = db.prepare(`PRAGMA table_info(kings)`).all().map(r => r.name);
+  if (!columns.includes("user_id")) {
     db.exec(`ALTER TABLE kings ADD COLUMN user_id INTEGER`);
   }
 }
 ensureKingsUserIdColumn();
 
+
+
 function ensureEventsColumns() {
-  const cols = db.prepare(`PRAGMA table_info(events)`).all().map(r => r.name);
+  const columns = db.prepare(`PRAGMA table_info(events)`).all().map(r => r.name);
   const need = [
     { name: "chosen_index", sql: `ALTER TABLE events ADD COLUMN chosen_index INTEGER` },
     { name: "effects_json", sql: `ALTER TABLE events ADD COLUMN effects_json TEXT` },
     { name: "summary", sql: `ALTER TABLE events ADD COLUMN summary TEXT` }
   ];
-  for (const c of need) if (!cols.includes(c.name)) db.exec(c.sql);
+  for (const column of need) if (!columns.includes(column.name)) db.exec(column.sql);
 }
 ensureEventsColumns();
 
-function safeJsonParse(s, fallback) {
-  try { return JSON.parse(s); } catch { return fallback; }
+
+
+
+function safeJsonParse(string, fallback) {
+  try { return JSON.parse(string); } catch { return fallback; }
 }
+
+
 
 function getEventIdByTurn(kingId, turn) {
   return db.prepare(`SELECT id FROM events WHERE king_id=? AND turn=? LIMIT 1`).get(kingId, turn)?.id ?? null;
 }
+
+
 
 function getEventCardByTurn(kingId, turn) {
   const row = db.prepare(`SELECT card_json FROM events WHERE king_id=? AND turn=? LIMIT 1`).get(kingId, turn);
   if (!row) return null;
   return safeJsonParse(row.card_json, null);
 }
+
+
 
 function getRecentEventSummaries(kingId, limit = 4) {
   const rows = db.prepare(`
@@ -147,16 +163,18 @@ function getRecentEventSummaries(kingId, limit = 4) {
   `).all(kingId, limit);
 
   const out = [];
-  for (const r of rows) {
-    const card = safeJsonParse(r.card_json, null);
+  for (const row of rows) {
+    const card = safeJsonParse(row.card_json, null);
     const title = String(card?.title || "").trim();
     const desc = String(card?.description || "").trim();
     const short = desc.length > 140 ? desc.slice(0, 137) + "..." : desc;
-    const line = `- (turn ${r.turn}) ${title}${short ? ` — ${short}` : ""}`.trim();
+    const line = `- (turn ${row.turn}) ${title}${short ? ` — ${short}` : ""}`.trim();
     if (title) out.push(line);
   }
   return out;
 }
+
+
 
 function getRecentEventCards(kingId, limit = 5) {
   const rows = db.prepare(`
@@ -172,6 +190,8 @@ function getRecentEventCards(kingId, limit = 5) {
     .filter(Boolean);
 }
 
+
+
 function insertEvent({ kingId, turn, card }) {
   const existing = getEventIdByTurn(kingId, turn);
   if (existing) return existing;
@@ -182,6 +202,8 @@ function insertEvent({ kingId, turn, card }) {
   return info.lastInsertRowid;
 }
 
+
+
 function updateEventChoice({ kingId, turn, choiceIndex, effects, summary }) {
   db.prepare(`
     UPDATE events SET chosen_index=?, effects_json=?, summary=?
@@ -190,13 +212,18 @@ function updateEventChoice({ kingId, turn, choiceIndex, effects, summary }) {
 }
 
 
+
 function getKingRow(kingId) {
   return db.prepare(`SELECT id, user_id, name, age, description, created_at FROM kings WHERE id=?`).get(kingId) || null;
 }
 
+
+
 function getMetrics(kingId) {
   return db.prepare(`SELECT army, economy, diplomacy, loyalty FROM metrics WHERE king_id=?`).get(kingId);
 }
+
+
 
 function getWorldRow(kingId) {
   const row = db.prepare(`SELECT turn, memory_json, constraints_json FROM world_state WHERE king_id=?`).get(kingId);
@@ -207,6 +234,8 @@ function getWorldRow(kingId) {
     constraints: safeJsonParse(row.constraints_json, {})
   };
 }
+
+
 
 function saveWorldRow(kingId, worldObj) {
   db.prepare(`
@@ -225,9 +254,13 @@ function saveWorldRow(kingId, worldObj) {
   );
 }
 
+
+
 function getActiveArc(kingId) {
   return db.prepare(`SELECT * FROM arcs WHERE king_id=? AND status='active' LIMIT 1`).get(kingId) || null;
 }
+
+
 
 function getRecentKingsForUser(userId, limit = 5) {
   const rows = db.prepare(`
@@ -239,13 +272,38 @@ function getRecentKingsForUser(userId, limit = 5) {
     LIMIT ?
   `).all(userId, limit);
 
-  return rows.map(r => ({
-    id: r.id,
-    name: r.name,
-    description: String(r.description || "").slice(0, 180),
-    turn: r.turn ?? 0
+  return rows.map(row => ({
+    id: row.id,
+    name: row.name,
+    description: String(row.description || "").slice(0, 180),
+    turn: row.turn ?? 0
   }));
 }
+
+
+
+// Admin user initialization with default credentials
+async function initializeAdminUser(hashPassword) {
+  const ADMIN_EMAIL = "admin@localhost";
+  const ADMIN_PASSWORD = "admin123";
+  
+  const existing = db.prepare(`SELECT id FROM users WHERE email=?`).get(ADMIN_EMAIL);
+  if (existing) {
+    console.log("Admin user already exists");
+    return { email: ADMIN_EMAIL, password: ADMIN_PASSWORD };
+  }
+
+  try {
+    const passwordHash = await hashPassword(ADMIN_PASSWORD);
+    const info = db.prepare(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'admin')`).run(ADMIN_EMAIL, passwordHash);
+    console.log(`Admin user created with email: ${ADMIN_EMAIL} and password: ${ADMIN_PASSWORD}`);
+    return { email: ADMIN_EMAIL, password: ADMIN_PASSWORD, id: info.lastInsertRowid };
+  } catch (err) {
+    console.error("Failed to initialize admin user:", err);
+    throw err;
+  }
+}
+
 
 
 module.exports = {
@@ -262,5 +320,6 @@ module.exports = {
   getRecentEventSummaries,
   getRecentEventCards,
   insertEvent,
-  updateEventChoice
+  updateEventChoice,
+  initializeAdminUser
 };

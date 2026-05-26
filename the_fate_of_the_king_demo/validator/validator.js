@@ -1,3 +1,14 @@
+// ------------------------------- //
+// ---------- Validator ---------- //
+// ------------------------------- //
+
+
+
+// ----------------------------------------- //
+// ---------- Validator constants ---------- //
+// ----------------------------------------- //
+
+// AJV instance for JSON schema validation
 const Ajv = require("ajv");
 
 const ajv = new Ajv({
@@ -6,10 +17,16 @@ const ajv = new Ajv({
   allowUnionTypes: true
 });
 
+
+
+// Clamp a value between two numbers
 function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n));
 }
 
+
+
+// Extract the first JSON object from a string (LLM response)
 function extractFirstJsonObject(text) {
   if (typeof text !== "string") return null;
   const start = text.indexOf("{");
@@ -25,6 +42,9 @@ function extractFirstJsonObject(text) {
   return null;
 }
 
+
+
+// Parse a string to JSON and first object extraction
 function parseStrictJson(content) {
   if (content == null) return null;
   if (typeof content === "object") return content;
@@ -42,6 +62,9 @@ function parseStrictJson(content) {
   }
 }
 
+
+
+// LLM response object validation based on a AJV compiled schema
 function makeValidator(schema) {
   const validate = ajv.compile(schema);
   return (data) => {
@@ -50,6 +73,9 @@ function makeValidator(schema) {
   };
 }
 
+
+
+// Arc normalization
 function normalizeArcSeedLike(arc) {
   if (!arc || typeof arc !== "object") return undefined;
 
@@ -71,6 +97,9 @@ function normalizeArcSeedLike(arc) {
   };
 }
 
+
+
+// Event card normalization
 function normalizeCard(card) {
   if (!card || typeof card !== "object") return card;
 
@@ -113,6 +142,8 @@ function normalizeCard(card) {
 
   return out;
 }
+
+
 
 module.exports = {
   makeValidator,

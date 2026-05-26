@@ -4,9 +4,9 @@ jest.mock("../llm", () => ({
   }),
 }));
 
-const { generateCard } = require("./safeGenerateCard");
-const { CARD_SCHEMA } = require("../schema/card_schema");
-const { makeValidator } = require("../validator");
+const { generateCard } = require("./safe-generate-card");
+const { CARD_SCHEMA } = require("../schema/card-schema");
+const { makeValidator } = require("../validator/validator.js");
 
 const validateCard = makeValidator(CARD_SCHEMA.schema);
 

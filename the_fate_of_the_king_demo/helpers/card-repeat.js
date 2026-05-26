@@ -1,3 +1,12 @@
+// ----------------------------------------- //
+// ---------- Card repeat helpers ---------- //
+// ----------------------------------------- //
+
+
+
+// --------------------------------------- //
+// ---------- Utility functions ---------- //
+// --------------------------------------- //
 function normalizeRepeatText(text) {
   return String(text || "")
     .toLowerCase()
@@ -7,15 +16,21 @@ function normalizeRepeatText(text) {
     .trim();
 }
 
+
+
 function tokenize(text) {
   return normalizeRepeatText(text)
     .split(" ")
     .filter((token) => token.length >= 3);
 }
 
+
+
 function uniqueTokens(text) {
   return new Set(tokenize(text));
 }
+
+
 
 function jaccardSimilarity(left, right) {
   if (!left.size || !right.size) return 0;
@@ -29,6 +44,11 @@ function jaccardSimilarity(left, right) {
   return intersection / union;
 }
 
+// ------------------------------- //
+// ---------- Functions ---------- //
+// ------------------------------- //
+
+// Convert a card to a normalized shape for comparison
 function toCardShape(card) {
   const title = String(card?.title || "").trim();
   const description = String(card?.description || "").trim();
@@ -43,6 +63,9 @@ function toCardShape(card) {
   };
 }
 
+
+
+// Search recent cards for near-duplicates based on title and description similarity
 function isNearDuplicateCard(card, recentCards, { minDescriptionSimilarity = 0.62 } = {}) {
   const candidate = toCardShape(card);
   const recent = Array.isArray(recentCards) ? recentCards : [];
@@ -80,6 +103,9 @@ function isNearDuplicateCard(card, recentCards, { minDescriptionSimilarity = 0.6
   return { duplicate: false, reason: null, matchedCard: null };
 }
 
+
+
+// Generate an additional list of recent cards for the LLM to avoid repeatition
 function buildRepeatAvoidanceBlock(recentCards, { limit = 8 } = {}) {
   const recent = (Array.isArray(recentCards) ? recentCards : [])
     .slice(0, limit)
@@ -103,7 +129,10 @@ function buildRepeatAvoidanceBlock(recentCards, { limit = 8 } = {}) {
   ].join("\n");
 }
 
-function buildFallbackCard(prompt, { attempt = 1 } = {}) {s
+
+
+// Generate a fallback card when the LLM fail
+function buildFallbackCard(prompt, { attempt = 1 } = {}) {
   const normalizedPrompt = normalizeRepeatText(prompt).slice(0, 120);
   const promptHint = normalizedPrompt ? ` Prompt focus: ${normalizedPrompt}.` : "";
 

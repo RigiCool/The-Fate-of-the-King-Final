@@ -23,12 +23,12 @@ describe('db utilities', () => {
     clearAll();
   });
 
-  test('safeJsonParse returns fallback when invalid', () => {
+  test('safeJsonParse return fallback for invalid input', () => {
     expect(dbModule.safeJsonParse('not json', { x: 1 })).toEqual({ x: 1 });
     expect(dbModule.safeJsonParse('{"a":2}', null)).toEqual({ a: 2 });
   });
 
-  test('event helpers work', () => {
+  test('event helper testing', () => {
     const kId = 1;
     const turn = 5;
     const card = { title: 'Foo', description: 'Bar' };
@@ -61,7 +61,7 @@ describe('db utilities', () => {
     expect(sums2.length).toBeGreaterThanOrEqual(1);
   });
 
-  test('data access getters/setters', () => {
+  test('database insert and get testing', () => {
     db.prepare('INSERT INTO users (id,email,password_hash) VALUES (?,?,?)').run(2, 'bob@b', 'h');
     db.prepare('INSERT INTO kings (id, user_id, name, age, description) VALUES (?,?,?,?,?)')
       .run(10, 2, 'Bob', 50, 'desc');
@@ -90,15 +90,15 @@ describe('db utilities', () => {
   });
 });
 
-describe('db uncovered branches', () => {
+describe('database event full branch coverage testing', () => {
   const dbModule = require('../db');
   const { db } = dbModule;
 
-  test('getEventCardByTurn returns null if no row', () => {
+  test('getEventCardByTurn return null in case of no row match', () => {
     expect(dbModule.getEventCardByTurn(999, 1)).toBeNull();
   });
 
-  test('getRecentEventSummaries handles empty, missing title, and long desc', () => {
+  test('getRecentEventSummaries handle empty, missed title and long desc', () => {
     expect(dbModule.getRecentEventSummaries(999, 5)).toEqual([]);
     db.prepare('INSERT INTO users (id,email,password_hash) VALUES (?,?,?)').run(3, 'x@x', 'h');
     db.prepare('INSERT INTO kings (id,user_id,name,age,description) VALUES (?,?,?,?,?)').run(20, 3, 'Test', 40, 'desc');
@@ -108,20 +108,20 @@ describe('db uncovered branches', () => {
     expect(out).toEqual([]);
   });
 
-  test('getWorldRow returns null if no row', () => {
+  test('getWorldRow return null in case of no row match', () => {
     expect(dbModule.getWorldRow(999)).toBeNull();
   });
 
-  test('getActiveArc returns null if no active arc', () => {
+  test('getActiveArc returns null in case of no active arcs', () => {
     expect(dbModule.getActiveArc(999)).toBeNull();
   });
 });
 
-describe('db getRecentEventSummaries branch coverage', () => {
+describe('database getRecentEventSummaries branch coverage', () => {
   const dbModule = require('../db');
   const { db } = dbModule;
 
-  test('getRecentEventSummaries includes both short and long desc, skips missing title', () => {
+  test('getRecentEventSummaries include short and long descriptions', () => {
     db.prepare('INSERT INTO users (id,email,password_hash) VALUES (?,?,?)').run(4, 'y@y', 'h');
     db.prepare('INSERT INTO kings (id,user_id,name,age,description) VALUES (?,?,?,?,?)').run(30, 4, 'Test', 40, 'desc');
     db.prepare('INSERT INTO events (king_id, turn, card_json, chosen_index) VALUES (?,?,?,?)')
@@ -138,20 +138,20 @@ describe('db getRecentEventSummaries branch coverage', () => {
   });
 });
 
-describe('db.js additional branch coverage', () => {
+describe('database king full branch coverage testing', () => {
   const dbModule = require('../db');
   const { db } = dbModule;
 
-  test('getKingRow returns null if king does not exist', () => {
+  test('getKingRow return null if king does not exist', () => {
     expect(dbModule.getKingRow(9999)).toBeNull();
   });
 
-  test('getRecentKingsForUser returns empty array if user has no kings', () => {
+  test('getRecentKingsForUser return empty array if user has no kings', () => {
     db.prepare('INSERT INTO users (id,email,password_hash) VALUES (?,?,?)').run(100, 'empty@user', 'h');
     expect(dbModule.getRecentKingsForUser(100, 5)).toEqual([]);
   });
 
-  test('getRecentKingsForUser handles null description and missing world state', () => {
+  test('getRecentKingsForUser handle null description and missed world state', () => {
     db.prepare('INSERT INTO users (id,email,password_hash) VALUES (?,?,?)').run(101, 'null@desc', 'h');
     db.prepare('INSERT INTO kings (id,user_id,name) VALUES (?,?,?)').run(200, 101, 'NullDesc');
     const result = dbModule.getRecentKingsForUser(101, 5);

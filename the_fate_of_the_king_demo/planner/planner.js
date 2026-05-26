@@ -1,3 +1,12 @@
+// ----------------------------- //
+// ---------- Planner ---------- //
+// ----------------------------- //
+
+
+
+// ----------------------------------------- //
+// ---------- Utilities functions ---------- //
+// ----------------------------------------- //
 function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n));
 }
@@ -13,7 +22,30 @@ function weightedRandom(items) {
   return items[items.length - 1]?.[0] ?? "court";
 }
 
-function pickTheme(metrics, memory, activeArc) {
+function normalizeTags(tags) {
+  const arr = Array.isArray(tags) ? tags : [];
+  const out = [];
+  const seen = new Set();
+  for (const t of arr) {
+    const s = String(t || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_-]+/gu, " ")
+      .trim()
+      .replace(/\s+/g, "_");
+    if (!s || s.length < 2) continue;
+    if (seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out.slice(0, 12);
+}
+
+// --------------------------------------- //
+// ---------- Planner functions ---------- //
+// --------------------------------------- //
+
+// Get a theme based on current lowest metric, recent themes and active arc weights
+function getTheme(metrics, memory, activeArc) {
   const w = [];
   if (activeArc?.status === "active") w.push(["arc_progress", 7]);
 
@@ -34,7 +66,9 @@ function pickTheme(metrics, memory, activeArc) {
   return weightedRandom(w);
 }
 
-function intentFromTheme(theme, metrics, activeArc) {
+
+// Get an intent string based on the selected theme
+function getIntentFromTheme(theme, metrics, activeArc) {
   switch (theme) {
     case "arc_progress":
       return activeArc?.kind ? `advance_arc_${activeArc.kind}` : "advance_story_arc";
@@ -60,9 +94,12 @@ function intentFromTheme(theme, metrics, activeArc) {
   }
 }
 
+
+
+// Generate the planner packet 
 function buildPlannerPacket(metrics, worldRow, activeArcRow) {
   const memory = worldRow?.memory || {};
-  const theme = pickTheme(metrics, memory, activeArcRow);
+  const theme = getTheme(metrics, memory, activeArcRow);
 
   const arcDirective = activeArcRow
     ? {
@@ -76,12 +113,14 @@ function buildPlannerPacket(metrics, worldRow, activeArcRow) {
 
   return {
     theme,
-    intent: intentFromTheme(theme, metrics, activeArcRow),
+    intent: getIntentFromTheme(theme, metrics, activeArcRow),
     arcDirective
   };
 }
 
 
+
+// Retrieve situational and core knowledge using the FTS5 with BM25 ranking
 function retrieveKnowledgeFTS(db, { kingId, query, topK = 10 }) {
   const q = String(query || "").trim();
   if (!q) return [];
@@ -140,6 +179,9 @@ function retrieveKnowledgeFTS(db, { kingId, query, topK = 10 }) {
   }
 }
 
+
+
+// Merge and remove duplicates of the core and situational retrieved knowledge
 function mergeRetrieved(core, situational, limit = 12) {
   const out = [];
   const seen = new Set();
@@ -154,6 +196,9 @@ function mergeRetrieved(core, situational, limit = 12) {
   return out;
 }
 
+
+
+// Select a subset of retrieved knowledge to use as anchors for the LLM, prioritizing freshness and relevance
 function selectAnchors(retrieved, { isFinale = false } = {}) {
   const list = Array.isArray(retrieved) ? retrieved.slice() : [];
   if (list.length === 0) return [];
@@ -186,6 +231,9 @@ function selectAnchors(retrieved, { isFinale = false } = {}) {
   return picks.slice(0, want);
 }
 
+
+
+// Build the full BM25 query for retrieval based on current game context, metrics and active arcs
 function buildRetrievalQuery({ kingName, metrics, planner, worldRow, activeArc }) {
   const parts = [];
   if (planner?.intent) parts.push(planner.intent);
@@ -225,26 +273,9 @@ function buildRetrievalQuery({ kingName, metrics, planner, worldRow, activeArc }
   return [tagsPart, base].filter(Boolean).join(" OR ");
 }
 
-const { db } = require("../db");
 
-function normalizeTags(tags) {
-  const arr = Array.isArray(tags) ? tags : [];
-  const out = [];
-  const seen = new Set();
-  for (const t of arr) {
-    const s = String(t || "")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}_-]+/gu, " ")
-      .trim()
-      .replace(/\s+/g, "_");
-    if (!s || s.length < 2) continue;
-    if (seen.has(s)) continue;
-    seen.add(s);
-    out.push(s);
-  }
-  return out.slice(0, 12);
-}
 
+const { db, getKingRow } = require("../db");
 function upsertKnowledgeFTS({ rowid, kingId, turn, text, tags = [] }) {
   const normTags = normalizeTags(tags);
   db.prepare(`
@@ -252,6 +283,8 @@ function upsertKnowledgeFTS({ rowid, kingId, turn, text, tags = [] }) {
     VALUES (?, ?, ?, ?, ?)
   `).run(rowid, String(text || ""), normTags.join(" "), kingId, turn);
 }
+
+
 
 function insertKnowledge({ kingId, kind, refTable = null, refId = null, turn, tags = [], text }) {
   const t = String(text || "").trim();
@@ -268,6 +301,8 @@ function insertKnowledge({ kingId, kind, refTable = null, refId = null, turn, ta
   upsertKnowledgeFTS({ rowid, kingId, turn, text: t, tags: normTags });
   return rowid;
 }
+
+
 
 function pruneFacts(kingId, maxFacts = 80) {
   const ids = db.prepare(`
@@ -295,6 +330,8 @@ function pruneFacts(kingId, maxFacts = 80) {
   `).run();
 }
 
+
+
 function maybeInsertFact({ kingId, turn, text, tags = [] }) {
   const t = String(text || "").trim();
   if (!t) return null;
@@ -318,6 +355,8 @@ function maybeInsertFact({ kingId, turn, text, tags = [] }) {
   return rowid;
 }
 
+
+
 function insertDecisionFactAlways({ kingId, turn, theme, card, choiceIndex }) {
   const ci = Number.isInteger(choiceIndex) ? choiceIndex : null;
   if (!(card && (ci === 0 || ci === 1))) return;
@@ -333,6 +372,8 @@ function insertDecisionFactAlways({ kingId, turn, theme, card, choiceIndex }) {
     text: `King's decision (${title || "event"}): ${choiceText}`
   });
 }
+
+
 
 function insertImpactFacts({ kingId, turn, theme, effects }) {
   const deltas = [
@@ -354,6 +395,8 @@ function insertImpactFacts({ kingId, turn, theme, effects }) {
   }
 }
 
+
+
 function checkGameOver(metrics) {
   if (metrics.army <= 0) return { type: "army", text: "The army has collapsed. The realm is defenseless." };
   if (metrics.economy <= 0) return { type: "economy", text: "The treasury is empty. The kingdom falls into ruin." };
@@ -362,6 +405,9 @@ function checkGameOver(metrics) {
   return null;
 }
 
+
+
+// Generate a summary of previous kings and reigns for planner
 function buildDynastyMemoryBlock(kings) {
   if (!kings.length) return "No previous kings.";
   return kings.map((k, i) => {
@@ -369,7 +415,8 @@ function buildDynastyMemoryBlock(kings) {
   }).join("\n");
 }
 
-const { getKingRow } = require("../db");
+
+
 function requireKingAccess(req, res, next) {
   const kingId = Number(req.params.kingId || req.body?.kingId);
   if (!Number.isFinite(kingId)) return res.status(400).json({ error: "Bad kingId" });
@@ -404,8 +451,8 @@ module.exports = {
   checkGameOver,
   buildDynastyMemoryBlock,
   requireKingAccess,
-  pickTheme,
-  intentFromTheme,
+  getTheme,
+  getIntentFromTheme,
   weightedRandom,
   clamp
 };

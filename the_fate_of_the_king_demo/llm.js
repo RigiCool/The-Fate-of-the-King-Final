@@ -1,8 +1,24 @@
-const fetch = require("node-fetch");
+// ----------------------------------------------------------------- //
+// ---------- OpenRouter LLM and AI image API integration ---------- //
+// ----------------------------------------------------------------- //
 
+
+
+// ------------------------------- //
+// ---------- Constants ---------- //
+// ------------------------------- //
+const fetch = require("node-fetch");
 const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 
+
+
+// --------------------------------------------- //
+// ---------- LLM and image functions ---------- //
+// --------------------------------------------- //
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+
+
 function isRetryable(err) {
   const msg = String(err?.message || "");
   return (
@@ -14,6 +30,8 @@ function isRetryable(err) {
   );
 }
 
+
+// Call the OpenRouter LLM API
 async function callOpenRouter(body) {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
@@ -27,19 +45,24 @@ async function callOpenRouter(body) {
   return res.json();
 }
 
+
+// Call the OpenRouter LLM API with retry logic
 async function callOpenRouterWithRetry(body, { retries = 2, baseDelayMs = 400 } = {}) {
   let last = null;
-  for (let a = 0; a <= retries; a++) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     try { return await callOpenRouter(body); }
     catch (e) {
       last = e;
-      if (!isRetryable(e) || a === retries) break;
-      await sleep(baseDelayMs * Math.pow(2, a));
+      if (!isRetryable(e) || attempt === retries) break;
+      await sleep(baseDelayMs * Math.pow(2, attempt));
     }
   }
   throw last;
 }
 
+
+
+// Call the OpenRouter LLM API with a prompt and JSON schema for structured JSON response
 async function callLLMJson(body, schemaObj) {
   const useSchema = schemaObj
   const finalBody = useSchema
@@ -59,6 +82,9 @@ async function callLLMJson(body, schemaObj) {
   return await callOpenRouterWithRetry(finalBody);
 }
 
+
+
+// Image generation based on a llm generated prompt
 async function generateImage(prompt) {
   const url = `https://ai-image-api.xeven.workers.dev/img?prompt=${encodeURIComponent(prompt)}`;
   const res = await fetch(url);

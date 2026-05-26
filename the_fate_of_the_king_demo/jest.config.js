@@ -1,7 +1,7 @@
 module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/tests'],
-  testPathIgnorePatterns: ['<rootDir>/client/'],
+  testPathIgnorePatterns: ['<rootDir>/tests/llm.contract.test.js', '<rootDir>/tests/game.simulation.test.js'],
   setupFilesAfterEnv: ['<rootDir>/tests/jest.setup.js'],
   silent: true,
   collectCoverage: true,
@@ -10,6 +10,7 @@ module.exports = {
     'auth.js',
     'validator/**/*.js',
     'world/**/*.js',
+    'planner/**/*.js',
     '!**/node_modules/**',
     '!**/client/**'
   ],

@@ -2,9 +2,22 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 
-const { CARD_SCHEMA } = require("./schema/card_schema.js");
-const { KING_SCHEMA } = require("./schema/king_schema.js");
-const { makeValidator, parseStrictJson, normalizeCard } = require("./validator/index.js");
+
+// ------------------------------------ //
+// ---------- Import schemas ---------- //
+// ------------------------------------ //
+const { CARD_SCHEMA } = require("./schema/card-schema.js");
+const { KING_SCHEMA } = require("./schema/king-schema.js");
+
+
+
+// --------------------------------------------- //
+// ---------- Import module functions ---------- //
+// --------------------------------------------- //
+const { makeValidator,
+  parseStrictJson,
+  normalizeCard
+} = require("./validator/validator.js");
 
 const {
   buildPlannerPacket,
@@ -19,24 +32,23 @@ const {
   checkGameOver,
   buildDynastyMemoryBlock,
   requireKingAccess
-} = require("./planner/index.js");
+} = require("./planner/planner.js");
 
-const { createInitialWorldState, applyChoiceToMemory } = require("./world/world_state.js");
+const { createInitialWorldState, applyChoiceToMemory } = require("./world/world-state.js");
 const {
   normalizeArcSeed,
-  defaultArcSeed,
+  getDefaultArcSeed,
   createActiveArcFromSeed,
   advanceArcRow,
-
   ARC_LEN_MIN,
   ARC_LEN_MAX,
   ensureArcCadenceMemory,
-  pickArcGap,
-  pickArcLengthFromHistory,
+  getArcGap,
+  getArcLengthFromHistory,
   isArcStartEligible,
   enforceArcSeedTurns,
-  longArcStakesHint
-} = require("./world/arc_manager.js");
+  getLongArcStakesHint
+} = require("./world/arc-manager.js");
 
 const {
   hashPassword,
@@ -61,10 +73,17 @@ const {
   getRecentEventSummaries,
   getRecentEventCards,
   insertEvent,
-  updateEventChoice
+  updateEventChoice,
+  initializeAdminUser
 } = require("./db");
-const { buildRepeatAvoidanceBlock, isNearDuplicateCard } = require("./helpers/card_repeat");
 
+const { buildRepeatAvoidanceBlock, isNearDuplicateCard } = require("./helpers/card-repeat.js");
+
+
+
+// --------------------------------------- //
+// ---------- Express app setup ---------- //
+// --------------------------------------- //
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -77,7 +96,13 @@ const { callLLMJson, generateImage } = require("./llm");
 const validateKing = makeValidator(KING_SCHEMA.schema);
 const validateCard = makeValidator(CARD_SCHEMA.schema);
 
-// ============= Utility Functions =============
+
+
+// --------------------------------------- //
+// ---------- Utility functions ---------- //
+// --------------------------------------- //
+
+// Sleep function for retry logic
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 function isRetryable(err) {
   const msg = String(err?.message || "");
@@ -90,6 +115,7 @@ function isRetryable(err) {
   );
 }
 
+// Clamp metric values between 0 and 300
 function clampMetric(x) {
   const n = Number(x);
   if (!Number.isFinite(n)) return 0;
@@ -98,24 +124,28 @@ function clampMetric(x) {
 
 
 
+// -------------------------------- //
+// ---------- API routes ---------- //
+// -------------------------------- //
 
+// User registration route
 app.post("/auth/register", async (req, res) => {
   try {
     const { email, password } = req.body || {};
-    const e = String(email || "").trim().toLowerCase();
-    const p = String(password || "");
+    const validEmail = String(email || "").trim().toLowerCase();
+    const validPassword = String(password || "");
 
-    if (!e || !p || p.length < 6) {
+    if (!validEmail || !validPassword || validPassword.length < 6) {
       return res.status(400).json({ error: "Email and password are required (password must be at least 6 characters)" });
     }
 
-    const exists = db.prepare(`SELECT id FROM users WHERE email=?`).get(e);
+    const exists = db.prepare(`SELECT id FROM users WHERE email=?`).get(validEmail);
     if (exists) return res.status(409).json({ error: "Email is already registered" });
 
-    const passwordHash = await hashPassword(p);
-    const info = db.prepare(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'user')`).run(e, passwordHash);
+    const passwordHash = await hashPassword(validPassword);
+    const info = db.prepare(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'user')`).run(validEmail, passwordHash);
 
-    const user = { id: info.lastInsertRowid, email: e, role: "user" };
+    const user = { id: info.lastInsertRowid, email: validEmail, role: "user" };
     const token = signToken(user);
     res.json({ token, user });
   } catch (err) {
@@ -123,16 +153,19 @@ app.post("/auth/register", async (req, res) => {
   }
 });
 
+
+
+// User login route
 app.post("/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body || {};
-    const e = String(email || "").trim().toLowerCase();
-    const p = String(password || "");
+    const validEmail = String(email || "").trim().toLowerCase();
+    const validPassword = String(password || "");
 
-    const u = db.prepare(`SELECT id, email, password_hash, role FROM users WHERE email=?`).get(e);
+    const u = db.prepare(`SELECT id, email, password_hash, role FROM users WHERE email=?`).get(validEmail);
     if (!u) return res.status(401).json({ error: "Invalid email or password" });
 
-    const ok = await verifyPassword(p, u.password_hash);
+    const ok = await verifyPassword(validPassword, u.password_hash);
     if (!ok) return res.status(401).json({ error: "Invalid login or password" });
 
     const user = { id: u.id, email: u.email, role: u.role };
@@ -143,10 +176,16 @@ app.post("/auth/login", async (req, res) => {
   }
 });
 
+
+
+// Get current user info route
 app.get("/me", authRequired, (req, res) => {
   res.json({ user: req.user });
 });
 
+
+
+// Get list of kings for the authenticated user
 app.get("/kings", authRequired, (req, res) => {
   const rows = db.prepare(`
     SELECT k.id, k.name, k.age, k.created_at, k.reign_ended,
@@ -157,23 +196,23 @@ app.get("/kings", authRequired, (req, res) => {
     ORDER BY k.id DESC
   `).all(req.user.id);
 
-  const out = rows.map(r => {
-    const activeArc = db.prepare(`SELECT title, status, phase FROM arcs WHERE king_id=? AND status='active' LIMIT 1`).get(r.id);
+  const out = rows.map(row => {
+    const activeArc = db.prepare(`SELECT title, status, phase FROM arcs WHERE king_id=? AND status='active' LIMIT 1`).get(row.id);
     const lastOutcome = db.prepare(`
       SELECT text, turn
       FROM knowledge
       WHERE king_id=? AND kind='arc_outcome'
       ORDER BY id DESC
       LIMIT 1
-    `).get(r.id);
+    `).get(row.id);
 
     return {
-      kingId: r.id,
-      name: r.name,
-      age: r.age,
-      createdAt: r.created_at,
-      turn: r.turn ?? 0,
-      reign_ended: r.reign_ended ?? 0,
+      kingId: row.id,
+      name: row.name,
+      age: row.age,
+      createdAt: row.created_at,
+      turn: row.turn ?? 0,
+      reign_ended: row.reign_ended ?? 0,
       activeArc: activeArc ? { title: activeArc.title, status: activeArc.status, phase: activeArc.phase } : null,
       lastArcOutcome: lastOutcome ? { turn: lastOutcome.turn, text: lastOutcome.text } : null
     };
@@ -182,6 +221,9 @@ app.get("/kings", authRequired, (req, res) => {
   res.json({ kings: out });
 });
 
+
+
+// Get details of the king, metrics, turn based on kingId, with access control
 app.get("/kings/:kingId", authRequired, requireKingAccess, (req, res) => {
   const kingId = Number(req.params.kingId);
 
@@ -202,6 +244,9 @@ app.get("/kings/:kingId", authRequired, requireKingAccess, (req, res) => {
   });
 });
 
+
+
+// Get king history, including recent events and arc outcomes, with access control
 app.get("/kings/:kingId/history", authRequired, requireKingAccess, (req, res) => {
   const kingId = Number(req.params.kingId);
   const king = req.king;
@@ -212,13 +257,13 @@ app.get("/kings/:kingId/history", authRequired, requireKingAccess, (req, res) =>
     WHERE king_id=? AND chosen_index IS NOT NULL
     ORDER BY turn DESC
     LIMIT 12
-  `).all(kingId).map(r => {
-    const card = safeJsonParse(r.card_json, null);
+  `).all(kingId).map(row => {
+    const card = safeJsonParse(row.card_json, null);
     return {
-      turn: r.turn,
+      turn: row.turn,
       title: String(card?.title || ""),
-      choiceIndex: r.chosen_index,
-      choiceText: String(card?.choices?.[r.chosen_index]?.text || "")
+      choiceIndex: row.chosen_index,
+      choiceText: String(card?.choices?.[row.chosen_index]?.text || "")
     };
   });
 
@@ -237,13 +282,17 @@ app.get("/kings/:kingId/history", authRequired, requireKingAccess, (req, res) =>
   });
 });
 
+
+
+// Generate new king and initial world state, with access control
 app.post("/kings/start", authRequired, async (req, res) => {
   try {
 
     const recentKings = getRecentKingsForUser(req.user.id, 5);
     const dynastyMemory = buildDynastyMemoryBlock(recentKings);
 
-    const king_system_prompt = `
+    // Structured system prompt for LLM
+    const kingSystemPrompt = `
 ROLE: You are a professional dark medieval narrative designer.
 
 DESIGN RULES:
@@ -257,7 +306,8 @@ DESIGN RULES:
 Return ONLY valid JSON.
     `.trim()
 
-    const king_prompt = `
+    // Structured user prompt for LLM, including recent kings for context
+    const kingPrompt = `
 RECENT KINGS (recent rulers):
 ${dynastyMemory}
 
@@ -282,18 +332,18 @@ Return fields:
         messages: [
           {
             role: "system",
-            content: king_system_prompt
+            content: kingSystemPrompt
           },
           {
             role: "user",
-            content: king_prompt
+            content: kingPrompt
           }
         ]
       },
       KING_SCHEMA
     );
 
-    console.log(king_prompt)
+    console.log(kingPrompt)
 
     const content = data.choices?.[0]?.message?.content;
     const king = parseStrictJson(content);
@@ -302,13 +352,14 @@ Return fields:
       return res.status(500).json({ error: "Failed to create king: Invalid JSON" });
     }
 
-    const nk = {
+    const new_king = {
       name: String(king.name || "").trim(),
       age: parseInt(king.age, 10),
       description: String(king.description || "").trim()
     };
 
-    const v = validateKing(nk);
+    // King validation
+    const v = validateKing(new_king);
     if (!v.ok) {
       return res.status(500).json({ error: "King failed validation", details: v.errors });
     }
@@ -316,7 +367,7 @@ Return fields:
     const result = db.prepare(`
       INSERT INTO kings (user_id, name, age, description)
       VALUES (?, ?, ?, ?)
-    `).run(req.user.id, nk.name, nk.age, nk.description);
+    `).run(req.user.id, new_king.name, new_king.age, new_king.description);
 
     const kingId = result.lastInsertRowid;
 
@@ -325,19 +376,19 @@ Return fields:
       VALUES (?, 150, 150, 150, 150)
     `).run(kingId);
 
-    const ws = createInitialWorldState(nk);
-    ws.memory = ensureArcCadenceMemory(ws.memory || {});
-    ws.memory.kingName = nk.name;
-    ws.memory.finalePendingTurn = null;
-    ws.memory.lastFinaleArcId = null;
-    ws.memory.lastFinaleKey = null;
-    if (ws.memory.pendingArcResolution === undefined)
-      ws.memory.pendingArcResolution = null;
+    const worldState = createInitialWorldState(new_king);
+    worldState.memory = ensureArcCadenceMemory(worldState.memory || {});
+    worldState.memory.kingName = new_king.name;
+    worldState.memory.finalePendingTurn = null;
+    worldState.memory.lastFinaleArcId = null;
+    worldState.memory.lastFinaleKey = null;
+    if (worldState.memory.pendingArcResolution === undefined)
+      worldState.memory.pendingArcResolution = null;
 
     saveWorldRow(kingId, {
-      turn: ws.turn,
-      memory: ws.memory,
-      constraints: ws.constraints
+      turn: worldState.turn,
+      memory: worldState.memory,
+      constraints: worldState.constraints
     });
 
     insertKnowledge({
@@ -345,12 +396,12 @@ Return fields:
       kind: "fact",
       turn: 0,
       tags: ["king", "origin"],
-      text: `King ${nk.name}: ${nk.description}`
+      text: `King ${new_king.name}: ${new_king.description}`
     });
 
     res.json({
       id: kingId,
-      ...nk,
+      ...new_king,
       metrics: { army: 150, economy: 150, diplomacy: 150, loyalty: 150 }
     });
 
@@ -362,6 +413,9 @@ Return fields:
   }
 });
 
+
+
+// Generate event card for the turn, with access control, and save it to the database
 app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req, res) => {
   try {
     const kingId = Number(req.params.kingId);
@@ -374,8 +428,10 @@ app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req,
 
     let worldRow = getWorldRow(kingId);
 
+    // Game over flag
     const isGameOver = worldRow?.memory?.gameOver || false;
 
+    // Verify world state and necessary memory structure
     if (!worldRow) {
       const memory = ensureArcCadenceMemory({
         recentThemes: [],
@@ -407,6 +463,7 @@ app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req,
       }
     }
 
+    // Game planner packer preparation
     const nextTurn = (worldRow.turn ?? 0) + 1;
 
     const existingCard = getEventCardByTurn(kingId, nextTurn);
@@ -436,12 +493,14 @@ app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req,
 
     let recentSummaries = [];
     let recentBlock = "- (none)";
+
     if (!activeArc && !isFinale) {
       recentSummaries = getRecentEventSummaries(kingId, 4);
       recentBlock = recentSummaries.length ? recentSummaries.join("\n") : "- (none)";
     }
 
     let retrieved = [];
+
     if (isFinale) {
       const coreQuery = `tags:king OR tags:origin`;
       const titlePart = String(pending?.title || "").replace(/[^\p{L}\p{N}_-]+/gu, " ").trim();
@@ -464,6 +523,7 @@ app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req,
       anchorItems.map(r => `- (turn ${r.turn}) ${String(r.text || "").trim()}`).join("\n") || "- (none)";
 
     let arcPacing = null;
+
     if (activeArc?.status === "active") {
       const totalTurns = Math.max(1, (activeArc.expires_turn - activeArc.created_turn));
       const progressTurns = Math.max(0, nextTurn - activeArc.created_turn);
@@ -486,6 +546,9 @@ app.post("/kings/:kingId/get-card", authRequired, requireKingAccess, async (req,
     let gameOverSection = "";
     let prompt = "";
 
+    // User and system prompt construction for LLM, based on game mode (normal or game over)
+    // Normal mode: Generate a new event card based on current world state, active arc and recent events
+    // Game over mode: Generate a final epilogue card that reflects the game over reason
     if (isGameOver) {
       gameOverSection = `
 GAME OVER STATE:
@@ -587,6 +650,7 @@ MODE RULES:
     let lastCardError = null;
     const gameOverChoice = "Finish your reign and retire.";
 
+    // Retry LLM generation if validation fails or if the card is event repetition
     for (let attempt = 1; attempt <= 3; attempt++) {
       const retryBlock = attempt > 1
         ? `\n\nRETRY CONSTRAINTS:\n- The previous draft was invalid or too similar to a recent event.\n- Use a different title.\n- Use a different opening sentence.\n- If ACTIVE arc exists: Continue the story and conflict that was in the final stages of the background knowledge.`
@@ -595,6 +659,7 @@ MODE RULES:
       console.time(label);
 
       let data;
+
       try {
         data = await callLLMJson(
           {
@@ -613,6 +678,7 @@ MODE RULES:
       console.log(prompt);
 
       const content = data.choices?.[0]?.message?.content;
+
       if (!content) {
         lastCardError = "Empty LLM response";
         continue;
@@ -620,8 +686,11 @@ MODE RULES:
 
       let draft = normalizeCard(parseStrictJson(content));
 
+      // Finale adjustments and checks
       if (isFinale) {
+
         const t = String(draft.title || "").trim();
+
         if (!/^Epilogue:|^Finale:/i.test(t)) {
           draft.title = `Epilogue: ${t || (pending?.title ? pending.title : "Finale of the arc")}`.slice(0, 120);
         }
@@ -633,10 +702,11 @@ MODE RULES:
 
         if (draft.arc) delete draft.arc;
 
-        const d = String(draft.description || "").trim();
-        const has1 = d.includes("Arc concluded:");
-        const has2 = d.includes("Price:");
-        const has3 = d.includes("Now:");
+        const draftDescription = String(draft.description || "").trim();
+        const has1 = draftDescription.includes("Arc concluded:");
+        const has2 = draftDescription.includes("Price:");
+        const has3 = draftDescription.includes("Now:");
+
         if (!(has1 && has2 && has3)) {
           const outcome = String(pending?.outcome || "").trim();
           const patch = [
@@ -644,8 +714,9 @@ MODE RULES:
             has2 ? null : `Price: the decision left a mark on the people and treasury.`,
             has3 ? null : `Now: the king continues to rule in a new order of things.`
           ].filter(Boolean).join("\n");
-          draft.description = `${d}\n\n${patch}`.trim().slice(0, 800);
+          draft.description = `${draftDescription}\n\n${patch}`.trim().slice(0, 800);
         }
+
       } else if (!arcStartEligible && draft.arc) {
         delete draft.arc;
       }
@@ -657,13 +728,15 @@ MODE RULES:
         ];
       }
 
-      const vv = validateCard(draft);
-      if (!vv.ok) {
-        lastCardError = vv.errors;
+      const validatedDraft = validateCard(draft);
+
+      if (!validatedDraft.ok) {
+        lastCardError = validatedDraft.errors;
         continue;
       }
 
       const duplicateCheck = isNearDuplicateCard(draft, recentCards);
+
       if (duplicateCheck.duplicate) {
         lastCardError = duplicateCheck.reason;
         continue;
@@ -686,15 +759,15 @@ MODE RULES:
     insertEvent({ kingId, turn: nextTurn, card });
 
     if (isFinale) {
-      const w2 = getWorldRow(kingId);
-      w2.memory = ensureArcCadenceMemory(w2.memory || {});
-      w2.memory.pendingArcResolution = null;
-      w2.memory.finalePendingTurn = nextTurn;
+      const worldRow = getWorldRow(kingId);
+      worldRow.memory = ensureArcCadenceMemory(worldRow.memory || {});
+      worldRow.memory.pendingArcResolution = null;
+      worldRow.memory.finalePendingTurn = nextTurn;
 
-      if (pendingArcId != null) w2.memory.lastFinaleArcId = pendingArcId;
-      if (pendingKey) w2.memory.lastFinaleKey = pendingKey;
+      if (pendingArcId != null) worldRow.memory.lastFinaleArcId = pendingArcId;
+      if (pendingKey) worldRow.memory.lastFinaleKey = pendingKey;
 
-      saveWorldRow(kingId, { turn: w2.turn, memory: w2.memory, constraints: w2.constraints });
+      saveWorldRow(kingId, { turn: worldRow.turn, memory: worldRow.memory, constraints: worldRow.constraints });
     }
 
     res.json({
@@ -702,11 +775,15 @@ MODE RULES:
       turn: nextTurn,
       planner: { theme: planner.theme, intent: planner.intent, mode: directive.mode, arcStartEligible }
     });
+
   } catch (err) {
     res.status(500).json({ error: "Failed to generate card", details: String(err?.message || err).slice(0, 1400) });
   }
 });
 
+
+
+// Apply choice effects to metrics and world state, with access control
 app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, res) => {
   const kingId = Number(req.params.kingId);
   const { effects, choiceIndex, card, theme } = req.body || {};
@@ -714,6 +791,7 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
   if (!effects) return res.status(400).json({ error: "Need effects" });
 
   try {
+
     const metrics = getMetrics(kingId);
     if (!metrics) return res.status(404).json({ error: "No metrics found" });
 
@@ -722,10 +800,13 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
 
     worldRow.memory = ensureArcCadenceMemory(worldRow.memory || {});
 
+    // Validate choice index and card structure
     const ci = Number.isInteger(choiceIndex) ? choiceIndex : null;
     if (!(card && (ci === 0 || ci === 1))) return res.status(400).json({ error: "Need card and choiceIndex 0/1" });
 
     const supposedTurn = (worldRow.turn ?? 0) + 1;
+
+    // Verify arc finale choice and enforce zero effects if it's a finale choice
     const isFinaleChoice =
       Number.isInteger(worldRow.memory?.finalePendingTurn) &&
       worldRow.memory.finalePendingTurn === supposedTurn;
@@ -739,6 +820,7 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
         loyalty: Number(effects.loyalty) || 0
       };
 
+    // Update metrics with choice effects
     const updated = {
       army: clampMetric(metrics.army + (eff.army || 0)),
       economy: clampMetric(metrics.economy + (eff.economy || 0)),
@@ -752,7 +834,9 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
     const mergedWorld = applyChoiceToMemory(worldRow, card, ci, theme);
     mergedWorld.memory = ensureArcCadenceMemory(mergedWorld.memory || {});
 
+    // Set the next arc start turn
     if (isFinaleChoice) {
+
       mergedWorld.memory.finalePendingTurn = null;
       mergedWorld.memory.pendingArcResolution = null;
 
@@ -795,6 +879,7 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
 
     const gameOver = checkGameOver(updated);
 
+    // Game over: update world state, mark reign ended, update active arc and insert game over fact
     if (gameOver) {
 
       const finalTurn = mergedWorld.turn;
@@ -806,6 +891,7 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
       `).run(kingId);
 
       const activeArc = getActiveArc(kingId);
+
       if (activeArc) {
         db.prepare(`
           UPDATE arcs
@@ -843,6 +929,7 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
     }
 
     let activeArc = getActiveArc(kingId);
+
     if (activeArc) {
       const advanced = advanceArcRow(activeArc, eff, updated, mergedWorld.turn);
 
@@ -861,12 +948,13 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
       );
 
       if (advanced.status !== "active") {
+
         const arcLen = Math.max(ARC_LEN_MIN, Math.min(ARC_LEN_MAX, (advanced.ended_turn - advanced.created_turn + 1)));
 
-        const w2 = getWorldRow(kingId);
-        w2.memory = ensureArcCadenceMemory(w2.memory || {});
+        const worldRow = getWorldRow(kingId);
+        worldRow.memory = ensureArcCadenceMemory(worldRow.memory || {});
 
-        w2.memory.lastArc = {
+        worldRow.memory.lastArc = {
           title: advanced.title,
           kind: advanced.kind,
           status: advanced.status,
@@ -875,18 +963,18 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
           length: arcLen
         };
 
-        w2.memory.arcLengthHistory = [...(w2.memory.arcLengthHistory || []), arcLen].slice(-10);
+        worldRow.memory.arcLengthHistory = [...(worldRow.memory.arcLengthHistory || []), arcLen].slice(-10);
 
-        w2.memory.pendingArcResolution = {
+        worldRow.memory.pendingArcResolution = {
           arcId: activeArc.id,
           title: advanced.title,
           kind: advanced.kind,
           outcome: advanced.outcome_text
         };
 
-        w2.memory.pendingNextArcGap = pickArcGap();
+        worldRow.memory.pendingNextArcGap = pickArcGap();
 
-        saveWorldRow(kingId, { turn: w2.turn, memory: w2.memory, constraints: w2.constraints });
+        saveWorldRow(kingId, { turn: worldRow.turn, memory: worldRow.memory, constraints: worldRow.constraints });
 
         insertKnowledge({
           kingId,
@@ -900,14 +988,16 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
       }
     }
 
+    // Verify new arc start, generate new arc and update world state 
     activeArc = getActiveArc(kingId);
     const eligibleNow = !activeArc && !isFinaleChoice &&
       isArcStartEligible({ memory: mergedWorld.memory, currentTurn: mergedWorld.turn });
 
     if (!activeArc && !isFinaleChoice && eligibleNow) {
-      const wNow = getWorldRow(kingId);
-      wNow.memory = ensureArcCadenceMemory(wNow.memory || {});
-      const lastArc = wNow?.memory?.lastArc || null;
+
+      const worldRowNow = getWorldRow(kingId);
+      worldRowNow.memory = ensureArcCadenceMemory(worldRowNow.memory || {});
+      const lastArc = worldRowNow?.memory?.lastArc || null;
 
       const rawSeed = normalizeArcSeed(card.arc) || defaultArcSeed(updated);
       const pickedLen = pickArcLengthFromHistory(wNow.memory.arcLengthHistory);
@@ -960,25 +1050,36 @@ app.post("/kings/:kingId/apply-choice", authRequired, requireKingAccess, (req, r
 
         saveWorldRow(kingId, { turn: mergedWorld.turn, memory: mergedWorld.memory, constraints: worldRow.constraints });
       } else {
+
         mergedWorld.memory.nextArcStartTurn = (mergedWorld.turn ?? 0) + 3;
         saveWorldRow(kingId, { turn: mergedWorld.turn, memory: mergedWorld.memory, constraints: worldRow.constraints });
+      
       }
     }
 
     res.json(updated);
+
   } catch (err) {
+
     res.status(500).json({ error: "Failed to apply choice", details: String(err?.message || err).slice(0, 1400) });
+ 
   }
 });
 
 
+
+// Admin route to update king metrics, with access control
 app.patch("/admin/kings/:kingId/metrics", authRequired, adminRequired, (req, res) => {
-  console.log("Test")
+
+  //console.log("Test")
+
   const kingId = Number(req.params.kingId);
+
   if (!Number.isFinite(kingId)) return res.status(400).json({ error: "Bad kingId" });
 
   const { army, economy, diplomacy, loyalty } = req.body || {};
   const current = getMetrics(kingId);
+  
   if (!current) return res.status(404).json({ error: "No metrics found" });
 
   const updated = {
@@ -994,5 +1095,18 @@ app.patch("/admin/kings/:kingId/metrics", authRequired, adminRequired, (req, res
   res.json({ ok: true, kingId, metrics: updated });
 });
 
+
+
+// Start the server and initialize admin user
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
+
+(async () => {
+  try {
+    // Initialize admin user if not exists
+    await initializeAdminUser(hashPassword);
+  } catch (err) {
+    console.error("Failed to initialize admin user:", err);
+  }
+
+  app.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
+})();

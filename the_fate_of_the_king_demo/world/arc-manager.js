@@ -1,3 +1,11 @@
+// --------------------------------- //
+// ---------- Arc Manager ---------- //
+// --------------------------------- //
+
+
+// ---------------------------------------------------------- //
+// ---------- Clamp and random utilities functions ---------- //
+// ---------------------------------------------------------- //
 function clamp(n, a, b) {
   return Math.max(a, Math.min(b, n));
 }
@@ -12,6 +20,11 @@ function randInt(a, b) {
   return Math.floor(Math.random() * (b - a + 1)) + a;
 }
 
+
+
+// ----------------------------------- //
+// ---------- Arc Constants ---------- //
+// ----------------------------------- //
 const ALLOWED_KINDS = new Set(["rebellion", "war", "famine", "plague", "church", "intrigue", "succession", "trade"]);
 const ALLOWED_METRICS = new Set(["army", "economy", "loyalty", "diplomacy"]);
 
@@ -20,6 +33,13 @@ const ARC_LEN_MAX = 6;
 const ARC_GAP_MIN = 3;
 const ARC_GAP_MAX = 4;
 
+
+
+// ---------------------------------------------- //
+// ---------- Arc Management Functions ---------- //
+// ---------------------------------------------- //
+
+// Plan next arc start turn and maintain arc length history
 function ensureArcCadenceMemory(mem) {
   const m = mem || {};
   if (m.nextArcStartTurn === undefined || m.nextArcStartTurn === null) {
@@ -30,11 +50,17 @@ function ensureArcCadenceMemory(mem) {
   return m;
 }
 
-function pickArcGap() {
+
+
+// Get the next arc gap
+function getArcGap() {
   return randInt(ARC_GAP_MIN, ARC_GAP_MAX);
 }
 
-function pickArcLengthFromHistory(lengthHistory) {
+
+
+// Get the next arc length based on history
+function getArcLengthFromHistory(lengthHistory) {
   const weights = { 3: 4, 4: 4, 5: 3, 6: 2 };
 
   const hist = Array.isArray(lengthHistory) ? lengthHistory.slice(-6) : [];
@@ -55,6 +81,9 @@ function pickArcLengthFromHistory(lengthHistory) {
   return 4;
 }
 
+
+
+// Arc start availability validation
 function isArcStartEligible({ memory, currentTurn }) {
   const m = ensureArcCadenceMemory(memory);
   const t = Number(currentTurn || 0);
@@ -62,13 +91,19 @@ function isArcStartEligible({ memory, currentTurn }) {
   return t >= next;
 }
 
+
+
+// Schedule the next arc start turn
 function enforceArcSeedTurns(seed, length) {
   const s = seed && typeof seed === "object" ? { ...seed } : {};
   s.expectedTurns = clampInt(length, ARC_LEN_MIN, ARC_LEN_MAX);
   return s;
 }
 
-function longArcStakesHint(stakes) {
+
+
+// Get the prompt hint for long arc stakes
+function getLongArcStakesHint(stakes) {
   const base = String(stakes || "").trim();
   const addon =
     "Long Arc (6 turns): Follow a chain of clues/suspects or search for a hiding place/treasure." +
@@ -78,6 +113,9 @@ function longArcStakesHint(stakes) {
   return `${base} ${addon}`.trim();
 }
 
+
+
+// Normalize and validate an arc seed object
 function normalizeArcSeed(seed) {
   if (!seed || typeof seed !== "object") return null;
 
@@ -100,13 +138,19 @@ function normalizeArcSeed(seed) {
   };
 }
 
-function pickLowestMetric(metrics) {
+
+
+// Determine the lowest metric and king for arc direction
+function getLowestMetric(metrics) {
   const entries = Object.entries(metrics).filter(([k]) => ALLOWED_METRICS.has(k));
   entries.sort((a, b) => a[1] - b[1]);
   return entries[0]?.[0] || "loyalty";
 }
 
-function kindByMetric(metric) {
+
+
+// Get the narrative outcome text for an arc based on kind and resolution status
+function getKindByMetric(metric) {
   switch (metric) {
     case "loyalty": return "rebellion";
     case "diplomacy": return "war";
@@ -116,9 +160,12 @@ function kindByMetric(metric) {
   }
 }
 
-function defaultArcSeed(metrics) {
-  const triggerMetric = pickLowestMetric(metrics);
-  const kind = kindByMetric(triggerMetric);
+
+
+// Get a default arc seed based on current lowest metric
+function getDefaultArcSeed(metrics) {
+  const triggerMetric = getLowestMetric(metrics);
+  const kind = getKindByMetric(triggerMetric);
 
   const titleByKind = {
     rebellion: "Whispers of the Barons",
@@ -140,7 +187,10 @@ function defaultArcSeed(metrics) {
   };
 }
 
-function arcOutcome(kind, status, triggerMetric) {
+
+
+// Get the narrative outcome text for an arc based on kind and resolution status
+function getArcOutcome(kind, status, triggerMetric) {
   const resolved = status === "resolved";
 
   const map = {
@@ -184,6 +234,9 @@ function arcOutcome(kind, status, triggerMetric) {
   return `${base} (Key factor: ${triggerMetric})`;
 }
 
+
+
+// Create a new active arc object from a seed and current turn
 function createActiveArcFromSeed(seed, turn) {
   return {
     title: seed.title,
@@ -201,6 +254,9 @@ function createActiveArcFromSeed(seed, turn) {
   };
 }
 
+
+
+// Arc progression logic based on player choice effects, current metrics, and turn to increase arc narrative tension
 function advanceArcRow(arcRow, effects, metrics, currentTurn) {
   if (!arcRow || arcRow.status !== "active") return arcRow;
 
@@ -243,7 +299,7 @@ function advanceArcRow(arcRow, effects, metrics, currentTurn) {
   if (arc.status !== "active") {
     arc.phase = "end";
     arc.ended_turn = currentTurn;
-    arc.outcome_text = arcOutcome(arc.kind, arc.status, arc.trigger_metric);
+    arc.outcome_text = getArcOutcome(arc.kind, arc.status, arc.trigger_metric);
   }
 
   return arc;
@@ -251,25 +307,25 @@ function advanceArcRow(arcRow, effects, metrics, currentTurn) {
 
 module.exports = {
   normalizeArcSeed,
-  defaultArcSeed,
+  getDefaultArcSeed,
   createActiveArcFromSeed,
   advanceArcRow,
 
   clamp,
   clampInt,
   randInt,
-  pickLowestMetric,
-  kindByMetric,
-  arcOutcome,
+  getLowestMetric,
+  getKindByMetric,
+  getArcOutcome,
 
   ARC_LEN_MIN,
   ARC_LEN_MAX,
   ARC_GAP_MIN,
   ARC_GAP_MAX,
   ensureArcCadenceMemory,
-  pickArcGap,
-  pickArcLengthFromHistory,
+  getArcGap,
+  getArcLengthFromHistory,
   isArcStartEligible,
   enforceArcSeedTurns,
-  longArcStakesHint
+  getLongArcStakesHint
 };

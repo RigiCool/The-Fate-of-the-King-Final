@@ -1,8 +1,8 @@
 const { callLLMJson } = require("../llm");
-const { makeValidator, parseStrictJson, normalizeCard } = require("../validator");
-const { CARD_SCHEMA } = require("../schema/card_schema");
-const { KING_SCHEMA } = require("../schema/king_schema");
-const { buildRepeatAvoidanceBlock, isNearDuplicateCard, buildFallbackCard } = require("../helpers/card_repeat");
+const { makeValidator, parseStrictJson, normalizeCard } = require("../validator/validator.js");
+const { CARD_SCHEMA } = require("../schema/card-schema");
+const { KING_SCHEMA } = require("../schema/king-schema");
+const { buildRepeatAvoidanceBlock, isNearDuplicateCard, buildFallbackCard } = require("../helpers/card-repeat");
 
 const validateCard = makeValidator(CARD_SCHEMA.schema);
 const validateKing = makeValidator(KING_SCHEMA.schema);
